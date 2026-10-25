@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.db import Collection, Grant, User, get_db
+from app.db import AuditLog, Collection, Grant, User, get_db
 
 log = logging.getLogger(__name__)
 LEVELS = {"read": 1, "review": 2}
@@ -19,6 +19,15 @@ class ServiceError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(message)
         self.status, self.message = status, message
+
+
+
+def audit(db: AsyncSession, actor: User | None, action: str, target: str | None = None,
+          collection_id: str | None = None, detail: dict | None = None) -> None:
+    """Dodaje wpis do sesji; zapisze się razem z commitem operacji. actor=None oznacza CLI."""
+    db.add(AuditLog(actor_id=actor.id if actor else None, actor_email=actor.email if actor else "cli",
+                    action=action, target=(target or "")[:500] or None, collection_id=collection_id,
+                    detail=detail))
 
 
 
@@ -100,6 +109,7 @@ async def allowed_collections(db: AsyncSession, user: User) -> list[str]:
 
 
 async def require_collection(db: AsyncSession, user: User, collection_id: str, need: str) -> Collection:
+    """404 gdy kolekcja nie istnieje lub brak dostępu; 403 gdy poziom za niski."""
     collection = await db.get(Collection, collection_id)
     level = (await collection_levels(db, user)).get(collection_id) if collection else None
     if level is None:
@@ -107,6 +117,7 @@ async def require_collection(db: AsyncSession, user: User, collection_id: str, n
     if LEVELS[level] < LEVELS[need]:
         raise HTTPException(403, "Brak uprawnień do tej operacji w tej kolekcji")
     return collection
+
 
 
 async def find_user(db: AsyncSession, id_or_email: str) -> User:

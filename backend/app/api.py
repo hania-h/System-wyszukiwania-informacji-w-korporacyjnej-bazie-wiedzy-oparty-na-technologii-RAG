@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import auth, rag, worker
 from app.auth import ServiceError, admin_user, current_user, require_collection
 from app.config import settings
-from app.db import AsyncSessionLocal, Collection, Document, DocumentImage, Grant, User, get_db, init_db
+from app.db import AsyncSessionLocal, AuditLog, Collection, Document, DocumentImage, Grant, User, get_db, init_db
 from app.ingest import SUPPORTED_EXTENSIONS
 
 logging.basicConfig(level=logging.DEBUG if settings.DEBUG else logging.INFO,
@@ -45,7 +45,6 @@ async def _service_error(_: Request, e: ServiceError):
     return JSONResponse(status_code=e.status, content={"detail": e.message})
 
 
-
 class LoginIn(BaseModel):
     email: str
     password: str
@@ -54,6 +53,15 @@ class LoginIn(BaseModel):
 class PasswordIn(BaseModel):
     current_password: str
     new_password: str
+
+
+class ConfirmIn(BaseModel):
+    password: str = Field(description="hasło zalogowanego użytkownika (potwierdzenie operacji nieodwracalnej)")
+
+
+def _confirm(user: User, data: ConfirmIn) -> None:
+    if not auth.verify_password(data.password, user.hashed_password):
+        raise HTTPException(403, "Nieprawidłowe hasło potwierdzenia")
 
 
 @api.post("/auth/login", tags=["auth"])
@@ -78,7 +86,7 @@ async def change_password(data: PasswordIn, user: User = Depends(current_user), 
         raise HTTPException(403, "Nieprawidłowe obecne hasło")
     await auth.set_password(db, user, data.new_password)
     await db.commit()
-    return {"access_token": auth.create_token(user), "token_type": "bearer"}  
+    return {"access_token": auth.create_token(user), "token_type": "bearer"}   # stare tokeny przestają działać
 
 
 @api.get("/me", tags=["auth"])
@@ -87,6 +95,7 @@ async def me(user: User = Depends(current_user), db: AsyncSession = Depends(get_
     cols = (await db.execute(select(Collection).where(Collection.id.in_(levels)).order_by(Collection.name))).scalars()
     return {"id": user.id, "email": user.email, "full_name": user.full_name, "is_admin": user.is_admin,
             "collections": [{"id": c.id, "name": c.name, "level": levels[c.id]} for c in cols]}
+
 
 
 class AskIn(BaseModel):
@@ -113,7 +122,7 @@ async def ask(data: AskIn, user: User = Depends(current_user), db: AsyncSession 
 
     async def stream():
         yield ": ping\n\n"
-        async with AsyncSessionLocal() as sdb:   
+        async with AsyncSessionLocal() as sdb:   # sesja z Depends jest zamknięta w trakcie streamingu
             async for kind, payload in rag.answer(sdb, data.question, sorted(allowed)):
                 if kind == "error":
                     yield _sse("error", {"message": payload})
@@ -150,25 +159,55 @@ async def list_collections(user: User = Depends(current_user), db: AsyncSession 
 
 
 @api.post("/collections", tags=["collections"], status_code=201)
-async def create_collection(data: NameIn, _: User = Depends(admin_user), db: AsyncSession = Depends(get_db)):
+async def create_collection(data: NameIn, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_db)):
     col = await auth.create_collection(db, data.name)
+    auth.audit(db, admin, "collection.create", col.name, col.id)
+    await db.commit()
+    return {"id": col.id, "name": col.name}
+
+
+class RenameIn(ConfirmIn):
+    name: str = Field(min_length=1, max_length=255)
+
+
+@api.patch("/collections/{collection_id}", tags=["collections"])
+async def rename_collection(collection_id: str, data: RenameIn, admin: User = Depends(admin_user),
+                            db: AsyncSession = Depends(get_db)):
+    """Zmiana nazwy (wymaga hasła). Chunki są powiązane przez id, więc indeks się nie zmienia."""
+    col = await require_collection(db, admin, collection_id, "review")
+    _confirm(admin, data)
+    name, old = data.name.strip(), col.name
+    if not name:
+        raise HTTPException(400, "Nazwa kolekcji nie może być pusta")
+    if await db.scalar(select(func.count()).select_from(Collection).where(
+            Collection.name == name, Collection.id != col.id)):
+        raise HTTPException(409, "Kolekcja o tej nazwie już istnieje")
+    col.name = name
+    auth.audit(db, admin, "collection.rename", f"{old} → {name}", col.id)
     await db.commit()
     return {"id": col.id, "name": col.name}
 
 
 @api.delete("/collections/{collection_id}", tags=["collections"], status_code=204)
-async def delete_collection(collection_id: str, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_db)):
-    await db.delete(await require_collection(db, admin, collection_id, "review"))  # kaskadowo: dokumenty, chunki
+async def delete_collection(collection_id: str, data: ConfirmIn, admin: User = Depends(admin_user),
+                            db: AsyncSession = Depends(get_db)):
+    """Wymaga hasła w body: {"password": "..."}. Usuwa też dokumenty, indeks i uprawnienia."""
+    col = await require_collection(db, admin, collection_id, "review")
+    _confirm(admin, data)
+    docs = await db.scalar(select(func.count()).select_from(Document).where(Document.collection_id == col.id))
+    auth.audit(db, admin, "collection.delete", col.name, col.id, {"documents": docs})
+    await db.delete(col)  # kaskadowo: dokumenty, chunki, obrazy, uprawnienia
     await db.commit()
 
 
 @api.post("/collections/{collection_id}/reindex", tags=["collections"])
 async def reindex(collection_id: str, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_db)):
     """Przelicza embeddingi gotowych dokumentów z zapisanych bloków (bez ponownego review)."""
-    await require_collection(db, admin, collection_id, "review")
+    col = await require_collection(db, admin, collection_id, "review")
     docs = (await db.execute(select(Document).where(Document.collection_id == collection_id,
                                                     Document.status == "ready"))).scalars().all()
     jobs = [(d.id, worker.new_job(d, "embedding", "Reindeks")) for d in docs]
+    auth.audit(db, admin, "collection.reindex", col.name, col.id, {"documents": len(jobs)})
     await db.commit()
     for doc_id, job_id in jobs:
         worker.dispatch(doc_id, job_id, "embedding")
@@ -189,6 +228,7 @@ async def set_grant(collection_id: str, data: GrantIn, admin: User = Depends(adm
     col = await require_collection(db, admin, collection_id, "review")
     user = await auth.find_user(db, data.user)
     await auth.set_grant(db, col, user, data.level)
+    auth.audit(db, admin, "grant.set", f"{user.email}: {data.level}", col.id)
     await db.commit()
     return {"user_id": user.id, "email": user.email, "level": data.level}
 
@@ -197,10 +237,11 @@ async def set_grant(collection_id: str, data: GrantIn, admin: User = Depends(adm
 async def revoke_grant(collection_id: str, user_id: str, admin: User = Depends(admin_user),
                        db: AsyncSession = Depends(get_db)):
     col = await require_collection(db, admin, collection_id, "review")
-    if not await auth.revoke_grant(db, col, await auth.find_user(db, user_id)):
+    user = await auth.find_user(db, user_id)
+    if not await auth.revoke_grant(db, col, user):
         raise HTTPException(404, "Ten użytkownik nie ma dostępu do kolekcji")
+    auth.audit(db, admin, "grant.revoke", user.email, col.id)
     await db.commit()
-
 
 
 def _doc_out(d: Document, pending_images: int | None = None) -> dict:
@@ -238,10 +279,11 @@ async def list_documents(collection_id: str, user: User = Depends(current_user),
 @api.post("/collections/{collection_id}/documents", tags=["documents"], status_code=201)
 async def upload(collection_id: str, files: list[UploadFile] = File(...), user: User = Depends(current_user),
                  db: AsyncSession = Depends(get_db)):
-    """Wiele plików naraz. Pliki z błędem trafiają do `rejected`, reszta do kolejki."""
-    await require_collection(db, user, collection_id, "review")
+    """Wiele plików naraz. Plik o nazwie dokumentu ze statusem `failed` zastępuje go (`replaced`);
+    pliki z innym błędem trafiają do `rejected`, reszta do kolejki."""
+    col = await require_collection(db, user, collection_id, "review")
     limit = settings.MAX_UPLOAD_MB * 1024 * 1024
-    created, rejected, jobs = [], [], []
+    created, rejected, replaced, jobs = [], [], [], []
     for f in files:
         name = os.path.basename((f.filename or "").replace("\\", "/")).strip()[:255]
         if os.path.splitext(name)[1].lower() not in SUPPORTED_EXTENSIONS:
@@ -251,19 +293,25 @@ async def upload(collection_id: str, files: list[UploadFile] = File(...), user: 
         if len(data) > limit:
             rejected.append({"filename": name, "reason": f"Plik większy niż {settings.MAX_UPLOAD_MB} MB"})
             continue
-        if await db.scalar(select(func.count()).select_from(Document).where(
-                Document.collection_id == collection_id, Document.filename == name)):
-            rejected.append({"filename": name, "reason": "Dokument o tej nazwie już jest w kolekcji"})
-            continue
+        existing = (await db.execute(select(Document).where(
+            Document.collection_id == collection_id, Document.filename == name).with_for_update())).scalar_one_or_none()
+        if existing is not None:
+            if existing.status != "failed":
+                rejected.append({"filename": name, "reason": "Dokument o tej nazwie już jest w kolekcji"})
+                continue
+            await db.delete(existing)      # nieudany dokument: nowy plik zajmuje jego miejsce
+            await db.flush()
+            replaced.append(name)
         doc = Document(collection_id=collection_id, filename=name, size_bytes=len(data), data=data,
                        uploaded_by=user.id)
         jobs.append((doc, worker.new_job(doc, "queued", "W kolejce")))
         db.add(doc)
         created.append(doc)
+        auth.audit(db, user, "document.upload", name, col.id, {"replaced": True} if name in replaced else None)
     await db.commit()
     for doc, job_id in jobs:
         worker.dispatch(doc.id, job_id, "queued")
-    return {"created": [_doc_out(d) for d in created], "rejected": rejected}
+    return {"created": [_doc_out(d) for d in created], "rejected": rejected, "replaced": replaced}
 
 
 @api.get("/documents/{document_id}", tags=["documents"])
@@ -273,10 +321,14 @@ async def get_document(document_id: str, user: User = Depends(current_user), db:
 
 
 @api.delete("/documents/{document_id}", tags=["documents"], status_code=204)
-async def delete_document(document_id: str, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
-    """Usuwa dokument razem z chunkami i obrazami. Trwające przetwarzanie kończy się bez zapisu."""
+async def delete_document(document_id: str, data: ConfirmIn, user: User = Depends(current_user),
+                          db: AsyncSession = Depends(get_db)):
+    """Wymaga hasła w body: {"password": "..."}. Usuwa dokument z chunkami i obrazami.
+    Działa też w trakcie przetwarzania (= zatrzymanie): worker kończy bieżący krok bez zapisu."""
     doc = await _document(db, user, document_id, "review")
+    _confirm(user, data)
     await db.execute(select(Document.id).where(Document.id == doc.id).with_for_update())
+    auth.audit(db, user, "document.delete", doc.filename, doc.collection_id, {"status": doc.status})
     await db.delete(doc)
     await db.commit()
 
@@ -295,16 +347,27 @@ async def retry(document_id: str, user: User = Depends(current_user), db: AsyncS
     else:
         status, step = "embedding", "W kolejce do indeksowania"
     job_id = worker.new_job(doc, status, step)
+    auth.audit(db, user, "document.retry", doc.filename, doc.collection_id)
     await db.commit()
     if status != "awaiting_review":
         worker.dispatch(doc.id, job_id, status)
     return _doc_out(doc)
 
 
+REVIEWABLE = ("awaiting_review", "ready", "failed")
+
 
 class ReviewIn(BaseModel):
     description: str | None = Field(default=None, max_length=20000)
     skip: bool = False
+
+
+class ReviewItemIn(ReviewIn):
+    image_id: str
+
+
+class ReviewBatchIn(BaseModel):
+    items: list[ReviewItemIn] = Field(min_length=1, max_length=500)
 
 
 def _image_out(img: DocumentImage, doc: Document) -> dict:
@@ -320,6 +383,38 @@ async def _image(db: AsyncSession, user: User, image_id: str) -> tuple[DocumentI
     return img, await _document(db, user, img.document_id, "review")
 
 
+def _check_review(data: ReviewIn, doc: Document) -> str:
+    if doc.status not in REVIEWABLE:
+        raise HTTPException(409, f"„{doc.filename}” jest w trakcie przetwarzania ({doc.status}), spróbuj za chwilę")
+    description = (data.description or "").strip()
+    if not data.skip and not description:
+        raise HTTPException(400, f"Podaj opis albo pomiń obraz („{doc.filename}”)")
+    return description
+
+
+def _apply_review(db: AsyncSession, img: DocumentImage, doc: Document, user: User,
+                  data: ReviewIn, description: str) -> bool:
+    """Zapisuje opis lub pominięcie; zwraca True, jeśli coś się zmieniło."""
+    new_state = ("skipped", None) if data.skip else ("approved", description)
+    changed = (img.status, img.description) != new_state
+    img.status, img.description = new_state
+    img.reviewed_by, img.reviewed_at = user.id, datetime.now(timezone.utc)
+    auth.audit(db, user, "image.skip" if data.skip else "image.approve",
+               f"{doc.filename}, str. {img.page_num}", doc.collection_id)
+    return changed
+
+
+async def _start_embedding_if_ready(db: AsyncSession, doc: Document, changed: bool) -> str | None:
+    """Po review: gdy dokument nie ma już obrazów do opisania, zleca embedding (zwraca job_id)."""
+    if await _pending_images(db, doc.id):
+        return None
+    # Blokada wiersza: przy równoległych review dokładnie jedno żądanie uruchomi indeksowanie.
+    await db.refresh(doc, with_for_update=True)
+    if doc.status == "awaiting_review" or (changed and doc.status in ("ready", "failed")):
+        return worker.new_job(doc, "embedding", "W kolejce do indeksowania")
+    return None
+
+
 @api.get("/collections/{collection_id}/review", tags=["review"])
 async def review_queue(collection_id: str, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
     await require_collection(db, user, collection_id, "review")
@@ -329,6 +424,37 @@ async def review_queue(collection_id: str, user: User = Depends(current_user), d
                DocumentImage.status == "pending")
         .order_by(Document.created_at, DocumentImage.page_num))
     return [_image_out(img, doc) for img, doc in rows]
+
+
+@api.post("/collections/{collection_id}/review", tags=["review"])
+async def review_batch(collection_id: str, data: ReviewBatchIn, user: User = Depends(current_user),
+                       db: AsyncSession = Depends(get_db)):
+    """Zbiorcze zatwierdzenie: {"items": [{"image_id": "...", "description": "..."} | {"image_id": "...", "skip": true}]}.
+    Wszystko albo nic: przy błędzie w którymkolwiek obrazie nic nie jest zapisywane."""
+    await require_collection(db, user, collection_id, "review")
+    ids = [i.image_id for i in data.items]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(400, "Ten sam obraz występuje kilka razy")
+    rows = (await db.execute(select(DocumentImage, Document).join(Document, Document.id == DocumentImage.document_id)
+                             .where(DocumentImage.id.in_(ids), Document.collection_id == collection_id))).all()
+    found = {img.id: (img, doc) for img, doc in rows}
+    if missing := [i for i in ids if i not in found]:
+        raise HTTPException(404, f"Obrazy nie istnieją w tej kolekcji: {', '.join(missing)}")
+    checked = [(item, *found[item.image_id], _check_review(item, found[item.image_id][1])) for item in data.items]
+
+    docs: dict[str, tuple[Document, bool]] = {}
+    for item, img, doc, description in checked:
+        changed = _apply_review(db, img, doc, user, item, description)
+        docs[doc.id] = (doc, docs.get(doc.id, (doc, False))[1] or changed)
+    await db.flush()
+    jobs = [(doc.id, job) for doc, changed in docs.values()
+            if (job := await _start_embedding_if_ready(db, doc, changed))]
+    await db.commit()
+    for doc_id, job_id in jobs:
+        worker.dispatch(doc_id, job_id, "embedding")
+    return {"updated": len(checked), "documents": [
+        {"id": doc.id, "filename": doc.filename, "status": doc.status,
+         "pending_images": await _pending_images(db, doc.id)} for doc, _ in docs.values()]}
 
 
 @api.get("/images/{image_id}/file", tags=["review"])
@@ -341,31 +467,19 @@ async def image_file(image_id: str, user: User = Depends(current_user), db: Asyn
 @api.post("/images/{image_id}", tags=["review"])
 async def review_image(image_id: str, data: ReviewIn, user: User = Depends(current_user),
                        db: AsyncSession = Depends(get_db)):
-    """Zatwierdza opis albo pomija obraz. Po ostatnim obrazie dokument sam idzie do indeksowania.
+    """Zatwierdza opis albo pomija jeden obraz. Po ostatnim obrazie dokument sam idzie do indeksowania.
     Zmiana opisu w gotowym dokumencie przelicza tylko ten dokument."""
     img, doc = await _image(db, user, image_id)
-    if doc.status not in ("awaiting_review", "ready", "failed"):
-        raise HTTPException(409, f"Dokument jest w trakcie przetwarzania ({doc.status}), spróbuj za chwilę")
-    description = (data.description or "").strip()
-    if not data.skip and not description:
-        raise HTTPException(400, "Podaj opis albo pomiń obraz")
-    new_state = ("skipped", None) if data.skip else ("approved", description)
-    changed = (img.status, img.description) != new_state
-    img.status, img.description = new_state
-    img.reviewed_by, img.reviewed_at = user.id, datetime.now(timezone.utc)
+    description = _check_review(data, doc)
+    changed = _apply_review(db, img, doc, user, data, description)
     await db.flush()
-
-    job_id = None
-    if not await _pending_images(db, doc.id):
-        # Blokada wiersza: przy równoległych review dokładnie jedno żądanie uruchomi indeksowanie.
-        await db.refresh(doc, with_for_update=True)
-        if doc.status == "awaiting_review" or (changed and doc.status in ("ready", "failed")):
-            job_id = worker.new_job(doc, "embedding", "W kolejce do indeksowania")
+    job_id = await _start_embedding_if_ready(db, doc, changed)
     await db.commit()
     if job_id:
         worker.dispatch(doc.id, job_id, "embedding")
     return {"image": _image_out(img, doc), "document_status": doc.status,
             "pending_images": await _pending_images(db, doc.id)}
+
 
 
 class UserIn(BaseModel):
@@ -393,8 +507,9 @@ async def list_users(_: User = Depends(admin_user), db: AsyncSession = Depends(g
 
 
 @api.post("/admin/users", tags=["admin"], status_code=201)
-async def create_user(data: UserIn, _: User = Depends(admin_user), db: AsyncSession = Depends(get_db)):
+async def create_user(data: UserIn, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_db)):
     user = await auth.create_user(db, data.email, data.full_name, data.password, data.is_admin)
+    auth.audit(db, admin, "user.create", user.email, detail={"is_admin": user.is_admin})
     await db.commit()
     return _user_out(user)
 
@@ -407,14 +522,41 @@ async def patch_user(user_id: str, data: UserPatch, admin: User = Depends(admin_
                            is_active=data.is_active)
     if data.password:
         await auth.set_password(db, user, data.password)
+    changes = {k: v for k, v in data.model_dump(exclude_none=True).items() if k != "password"}
+    if data.password:
+        changes["password"] = "reset"
+    auth.audit(db, admin, "user.update", user.email, detail=changes)
     await db.commit()
     return _user_out(user)
 
 
 @api.delete("/admin/users/{user_id}", tags=["admin"], status_code=204)
-async def delete_user(user_id: str, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_db)):
-    await auth.delete_user(db, await auth.find_user(db, user_id), admin)
+async def delete_user(user_id: str, data: ConfirmIn, admin: User = Depends(admin_user),
+                      db: AsyncSession = Depends(get_db)):
+    """Wymaga hasła admina w body: {"password": "..."}."""
+    user = await auth.find_user(db, user_id)
+    _confirm(admin, data)
+    email = user.email
+    await auth.delete_user(db, user, admin)
+    auth.audit(db, admin, "user.delete", email)
     await db.commit()
+
+
+@api.get("/admin/audit-log", tags=["admin"])
+async def audit_log(limit: int = 200, collection_id: str | None = None, actor: str | None = None,
+                    action: str | None = None, _: User = Depends(admin_user), db: AsyncSession = Depends(get_db)):
+    """Historia akcji, najnowsze pierwsze. Filtry: collection_id, actor (e-mail), action (np. document.upload)."""
+    q = (select(AuditLog, Collection.name).outerjoin(Collection, Collection.id == AuditLog.collection_id)
+         .order_by(AuditLog.created_at.desc()).limit(max(1, min(limit, 1000))))
+    if collection_id:
+        q = q.where(AuditLog.collection_id == collection_id)
+    if actor:
+        q = q.where(AuditLog.actor_email == actor.strip().lower())
+    if action:
+        q = q.where(AuditLog.action == action)
+    return [{"id": a.id, "created_at": a.created_at, "actor_email": a.actor_email, "action": a.action,
+             "collection_id": a.collection_id, "collection_name": name, "target": a.target, "detail": a.detail}
+            for a, name in await db.execute(q)]
 
 
 

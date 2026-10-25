@@ -37,7 +37,7 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  
+    token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # +1 = stare tokeny nieważne
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     last_login: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -51,6 +51,7 @@ class Collection(Base):
 
 
 class Grant(Base):
+    """Dostęp użytkownika do kolekcji. read = pytania; review = też upload i opisywanie obrazów."""
     __tablename__ = "grants"
 
     collection_id: Mapped[str] = mapped_column(
@@ -62,6 +63,7 @@ class Grant(Base):
     __table_args__ = (CheckConstraint("level IN ('read', 'review')", name="ck_grant_level"),)
 
 
+# Statusy: queued -> extracting -> awaiting_review -> embedding -> ready  (lub failed)
 class Document(Base):
     __tablename__ = "documents"
 
@@ -74,8 +76,11 @@ class Document(Base):
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="queued", index=True)
     step: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
+    # Bloki po ekstrakcji: zostają, więc reindeks nie wymaga ponownego review
     blocks: Mapped[list | None] = mapped_column(JSONB, deferred=True)
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Identyfikator bieżącego zadania. Zadanie działa i zapisuje wynik tylko, jeśli jest aktualne,
+    # więc zdublowane lub przestarzałe zadania (np. po ponowieniu) niczego nie nadpiszą.
     job_id: Mapped[str | None] = mapped_column(String(36))
     uploaded_by: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
@@ -92,7 +97,7 @@ class DocumentImage(Base):
     document_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True)
     page_num: Mapped[int | None] = mapped_column(Integer)
-    origin: Mapped[str] = mapped_column(String(30), nullable=False)       
+    origin: Mapped[str] = mapped_column(String(30), nullable=False)       # raster_embedded / vector_rasterized
     width: Mapped[int | None] = mapped_column(Integer)
     height: Mapped[int | None] = mapped_column(Integer)
     data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, deferred=True)   # PNG
@@ -113,7 +118,7 @@ class Chunk(Base):
         String(36), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True)
     source_file: Mapped[str] = mapped_column(String(255), nullable=False)
     page_num: Mapped[int | None] = mapped_column(Integer)
-    block_type: Mapped[str] = mapped_column(String(30), nullable=False)    
+    block_type: Mapped[str] = mapped_column(String(30), nullable=False)    # text / table / image_description
     content: Mapped[str] = mapped_column(Text, nullable=False)
     embedding: Mapped[list] = mapped_column(Vector(EMBEDDING_DIM), nullable=False)
     questions_text: Mapped[str | None] = mapped_column(Text)
@@ -126,6 +131,21 @@ class Chunk(Base):
               postgresql_with={"m": 16, "ef_construction": 64},
               postgresql_ops={"questions_embedding": "vector_cosine_ops"}),
     )
+
+
+class AuditLog(Base):
+    """Kto, co i kiedy zrobił (konta, kolekcje, dostęp, dokumenty, review). Bez treści pytań z czatu.
+    collection_id bez klucza obcego: wpisy zostają po usunięciu kolekcji."""
+    __tablename__ = "audit_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    actor_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id", ondelete="SET NULL"))
+    actor_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    action: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    collection_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    target: Mapped[str | None] = mapped_column(String(500))
+    detail: Mapped[dict | None] = mapped_column(JSONB)
 
 
 

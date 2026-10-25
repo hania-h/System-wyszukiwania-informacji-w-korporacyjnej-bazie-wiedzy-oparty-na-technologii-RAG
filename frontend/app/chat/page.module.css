@@ -1,0 +1,261 @@
+.page {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #fff;
+  color: #1a1a1a;
+  font-size: 15px;
+  line-height: 1.65;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.header {
+  padding: 16px 24px;
+  background: #fff;
+  border-bottom: 1px solid #e8e8e8;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  z-index: 100;
+}
+
+.logo {
+  font-size: 18px;
+  font-weight: 700;
+  color: #1a1a1a;
+  letter-spacing: -0.02em;
+}
+
+.headerActions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.headerBtn {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.4;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 14px;
+  border: 1px solid #d5d5d5;
+  background: #fff;
+  color: #555;
+  cursor: pointer;
+  font-family: inherit;
+  border-radius: 6px;
+}
+.headerBtn:hover { background: #f5f5f5; border-color: #bbb; color: #1a1a1a; }
+
+.headerLink {
+  line-height: 1.4;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 14px;
+  border: 1px solid #d5d5d5;
+  background: #fff;
+  color: #555;
+  text-decoration: none;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+}
+.headerLink:hover { background: #f5f5f5; border-color: #bbb; color: #1a1a1a; }
+
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 0 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  scroll-behavior: smooth;
+  margin-top: 61px;
+  margin-bottom: 78px;
+}
+
+.empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #bbb;
+  font-size: 14px;
+}
+
+.msgRow {
+  display: flex;
+  padding: 0 20px;
+  gap: 10px;
+  align-items: flex-start;
+}
+.msgRow.user { flex-direction: row-reverse; }
+
+.avatar {
+  width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 600; margin-top: 2px;
+}
+.avatar.user      { background: #1a1a1a; color: #fff; }
+.avatar.assistant { background: #e8e8e8; color: #555; }
+
+.bubble {
+  padding: 10px 14px;
+  border-radius: 16px;
+  font-size: 15px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.user .bubble {
+  background: #1a1a1a;
+  color: #fff;
+  border-bottom-right-radius: 4px;
+  max-width: 560px;
+}
+.assistantBubbleFixed {
+  background: #fff;
+  color: #1a1a1a;
+  border: 1px solid #e8e7e1;
+  border-radius: 16px;
+  border-bottom-left-radius: 4px;
+  padding: 10px 14px;
+  font-size: 15px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  width: 560px;
+  overflow: hidden;
+}
+.assistantBubbleFit {
+  background: #fff;
+  color: #1a1a1a;
+  border: 1px solid #e8e7e1;
+  border-radius: 16px;
+  border-bottom-left-radius: 4px;
+  padding: 10px 14px;
+  font-size: 15px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  width: fit-content;
+  max-width: 560px;
+}
+
+.sources {
+  margin-top: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.sourcesLabel {
+  font-size: 11px; color: #bbb; text-transform: uppercase;
+  letter-spacing: 0.06em; margin-bottom: 6px; font-weight: 500;
+}
+.sourceItem {
+  display: grid;
+  grid-template-columns: 18px 1fr 56px 30px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 2px 0;
+}
+.srcIdx   { color: #ccc; }
+.srcName  { color: #888; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.srcBar   { height: 8px; border: 1px solid #ddd; position: relative; }
+.srcBarFill { position: absolute; left: 0; top: 0; bottom: 0; background: #ccc; }
+.srcScore { color: #bbb; font-size: 11px; text-align: right; }
+
+.inputArea {
+  padding: 14px 24px 20px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: #fff;
+  border-top: 1px solid #e8e8e8;
+  position: fixed;
+  bottom: 0; left: 0; right: 0;
+  z-index: 100;
+}
+
+.inputBox {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  background: #f7f7f7;
+  border: 1px solid #e0e0e0;
+  border-radius: 24px;
+  padding: 10px 16px;
+  gap: 10px;
+}
+.inputBox:focus-within { border-color: #aaa; background: #fff; }
+
+.textarea {
+  flex: 1;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 14px;
+  resize: none;
+  line-height: 1.5;
+  max-height: 120px;
+  overflow-y: auto;
+  color: #1a1a1a;
+  outline: none;
+}
+.textarea::placeholder { color: #bbb; }
+
+.sendBtn {
+  width: 32px; height: 32px; border-radius: 50%;
+  background: #1a1a1a; color: #fff; border: none; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0; font-size: 16px; line-height: 1;
+}
+.sendBtn:hover:not(:disabled) { background: #333; }
+.sendBtn:disabled { background: #d5d5d5; cursor: not-allowed; }
+
+.stopBtn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #1a1a1a;;
+  color: #fff;
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.stopBtn:hover { background: #000000; }
+
+.who { font-size: 12px; color: #999; margin-right: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+
+.picker { position: relative; flex-shrink: 0; }
+.pickerBtn {
+  font-family: inherit; font-size: 12px; font-weight: 500; color: #555; background: #fff;
+  border: 1px solid #d5d5d5; border-radius: 18px; padding: 8px 14px; cursor: pointer;
+  max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pickerBtn:hover:not(:disabled) { background: #f5f5f5; border-color: #bbb; color: #1a1a1a; }
+.pickerBtn:disabled { color: #bbb; cursor: not-allowed; }
+.pickerMenu {
+  position: absolute; bottom: calc(100% + 8px); left: 0; min-width: 220px; max-height: 320px; overflow-y: auto;
+  background: #fff; border: 1px solid #e0e0e0; border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.08);
+  padding: 6px; z-index: 200;
+}
+.pickerItem {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px;
+  font-size: 13px; color: #333; cursor: pointer; user-select: none;
+}
+.pickerItem:hover { background: #f5f5f5; }
+.pickerSep { height: 1px; background: #f0f0f0; margin: 4px 0; }
+
+@media (max-width: 640px) {
+  .who { display: none; }
+  .pickerBtn { max-width: 120px; padding: 8px 10px; }
+}

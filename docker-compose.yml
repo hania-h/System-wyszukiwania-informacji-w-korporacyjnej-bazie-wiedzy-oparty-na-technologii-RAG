@@ -53,6 +53,15 @@ services:
     <<: *backend
     command: celery -A app.worker.celery_app worker -Q embed --concurrency=2 --loglevel=info
 
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000}
+    ports: ["3000:3000"]
+    depends_on: [api]
+    restart: unless-stopped
+    
 volumes:
   pgdata:
   ollama:

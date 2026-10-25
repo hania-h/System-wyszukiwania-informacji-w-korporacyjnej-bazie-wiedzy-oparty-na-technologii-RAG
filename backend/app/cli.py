@@ -30,6 +30,7 @@ async def run(args, db) -> None:
     elif c == "create-user":
         password, generated = _password(args)
         user = await auth.create_user(db, args.email, args.name or args.email, password, args.admin)
+        auth.audit(db, None, "user.create", user.email, detail={"is_admin": user.is_admin})
         print(f"Utworzono {user.email}{' (admin)' if user.is_admin else ''}")
         if generated:
             print(f"Hasło tymczasowe: {password}")
@@ -37,6 +38,7 @@ async def run(args, db) -> None:
         user = await auth.find_user(db, args.email)
         password, generated = _password(args)
         await auth.set_password(db, user, password)
+        auth.audit(db, None, "user.update", user.email, detail={"password": "reset"})
         print(f"Zmieniono hasło {user.email} (stare sesje unieważnione)")
         if generated:
             print(f"Hasło tymczasowe: {password}")
@@ -44,9 +46,11 @@ async def run(args, db) -> None:
         user = await auth.find_user(db, args.email)
         await auth.update_user(db, user, is_admin=True if args.admin else False if args.no_admin else None,
                                is_active=True if args.enable else False if args.disable else None)
+        auth.audit(db, None, "user.update", user.email, detail={"is_admin": user.is_admin, "is_active": user.is_active})
         print(f"{user.email}: admin={user.is_admin}, aktywny={user.is_active}")
     elif c == "delete-user":
         await auth.delete_user(db, await auth.find_user(db, args.email))
+        auth.audit(db, None, "user.delete", args.email)
         print(f"Usunięto {args.email}")
     elif c == "list-users":
         for u in (await db.execute(select(User).order_by(User.email))).scalars():
@@ -54,6 +58,7 @@ async def run(args, db) -> None:
                   f"{'' if u.is_active else 'NIEAKTYWNY'}")
     elif c == "create-collection":
         col = await auth.create_collection(db, args.name)
+        auth.audit(db, None, "collection.create", col.name, col.id)
         print(f"Utworzono kolekcję {col.name} ({col.id})")
     elif c == "list-collections":
         for col in (await db.execute(select(Collection).order_by(Collection.name))).scalars():
@@ -67,15 +72,21 @@ async def run(args, db) -> None:
         if not args.yes and input(f"Usunąć kolekcję {col.name} razem z {docs} dokumentami? Wpisz tak: ").strip().lower() != "tak":
             print("Anulowano")
             return
+        auth.audit(db, None, "collection.delete", col.name, col.id, {"documents": docs})
         await db.delete(col)          # kaskadowo: dokumenty, obrazy, chunki, granty
         print(f"Usunięto kolekcję {col.name} (dokumenty: {docs})")
     elif c == "grant":
         col, user = await auth.find_collection(db, args.collection), await auth.find_user(db, args.email)
         await auth.set_grant(db, col, user, args.level)
+        auth.audit(db, None, "grant.set", f"{user.email}: {args.level}", col.id)
         print(f"{user.email}: {args.level} w {col.name}")
     elif c == "revoke":
         col, user = await auth.find_collection(db, args.collection), await auth.find_user(db, args.email)
-        print("Odebrano dostęp" if await auth.revoke_grant(db, col, user) else "Nie było takiego dostępu")
+        if await auth.revoke_grant(db, col, user):
+            auth.audit(db, None, "grant.revoke", user.email, col.id)
+            print("Odebrano dostęp")
+        else:
+            print("Nie było takiego dostępu")
     await db.commit()
 
 
