@@ -3,11 +3,10 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -568,6 +567,3 @@ async def health():
 app.include_router(api)
 
 
-@app.get("/review", include_in_schema=False)
-async def review_page():
-    return FileResponse(Path(__file__).parent / "static" / "review.html", media_type="text/html")
