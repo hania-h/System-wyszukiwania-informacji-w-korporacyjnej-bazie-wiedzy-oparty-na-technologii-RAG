@@ -1,14 +1,3 @@
-"""
-Uwierzytelnianie, kontrola dostępu (ACL) i operacje na kontach.
-
-ACL w jednym miejscu:
-- admin ma poziom "review" we wszystkich kolekcjach,
-- user ma to, co daje mu tabela grants (read lub review).
-Retrieval dostaje listę z allowed_collections() i filtruje po niej w SQL.
-
-Operacje na kontach (create_user, set_grant...) wołają i API admina, i CLI.
-Nie robią commita: robi go wywołujący.
-"""
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -32,7 +21,6 @@ class ServiceError(Exception):
         self.status, self.message = status, message
 
 
-# --------------------------------------------------------------------------- hasła i tokeny
 
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
@@ -79,7 +67,6 @@ async def admin_user(user: User = Depends(current_user)) -> User:
 
 
 async def check_login_rate(ip: str, success: bool = False) -> None:
-    """Limit prób logowania per IP w Redisie. Gdy Redis nie działa, nie blokuje logowania."""
     try:
         import redis.asyncio as aioredis
         r = aioredis.from_url(settings.REDIS_URL)
@@ -100,10 +87,8 @@ async def check_login_rate(ip: str, success: bool = False) -> None:
         raise HTTPException(429, "Za dużo prób logowania. Spróbuj ponownie później.")
 
 
-# --------------------------------------------------------------------------- ACL
 
 async def collection_levels(db: AsyncSession, user: User) -> dict[str, str]:
-    """{collection_id: 'read' | 'review'} dla kolekcji dostępnych dla użytkownika."""
     if user.is_admin:
         return {cid: "review" for cid in (await db.execute(select(Collection.id))).scalars()}
     rows = await db.execute(select(Grant.collection_id, Grant.level).where(Grant.user_id == user.id))
@@ -115,7 +100,6 @@ async def allowed_collections(db: AsyncSession, user: User) -> list[str]:
 
 
 async def require_collection(db: AsyncSession, user: User, collection_id: str, need: str) -> Collection:
-    """404 gdy kolekcja nie istnieje lub brak dostępu; 403 gdy poziom za niski."""
     collection = await db.get(Collection, collection_id)
     level = (await collection_levels(db, user)).get(collection_id) if collection else None
     if level is None:
@@ -124,8 +108,6 @@ async def require_collection(db: AsyncSession, user: User, collection_id: str, n
         raise HTTPException(403, "Brak uprawnień do tej operacji w tej kolekcji")
     return collection
 
-
-# --------------------------------------------------------------------------- konta i uprawnienia
 
 async def find_user(db: AsyncSession, id_or_email: str) -> User:
     user = await db.get(User, id_or_email) or (await db.execute(

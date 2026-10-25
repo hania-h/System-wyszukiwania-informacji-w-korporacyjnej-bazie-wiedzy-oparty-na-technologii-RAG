@@ -54,3 +54,5 @@ chroma_db/
 # Misc
 *.bak
 *.tmp
+
+test/

@@ -1,15 +1,11 @@
-# Skalowanie workerów:  docker compose up -d --scale worker-extract=3 --scale worker-embed=2
-# Workery na innych maszynach: ten sam obraz + DATABASE_URL, REDIS_URL, OLLAMA_URL wskazujące na ten serwer.
-# Ollama: domyślnie na hoście (OLLAMA_URL=http://host.docker.internal:11434 w .env).
-#         Ollama w kontenerze: docker compose --profile ollama up -d  i  OLLAMA_URL=http://ollama:11434
 x-backend: &backend
   build: ./backend
   env_file: .env
-  environment:     # tylko adresy usług z tego compose; reszta (w tym OLLAMA_URL) z .env
+  environment:    
     DATABASE_URL: postgresql+asyncpg://rag:${POSTGRES_PASSWORD:-rag}@db/rag
     REDIS_URL: redis://redis:6379/0
   extra_hosts:
-    - "host.docker.internal:host-gateway"     # Ollama na hoście działa też na Linuksie
+    - "host.docker.internal:host-gateway"    
   depends_on:
     db: { condition: service_healthy }
     redis: { condition: service_started }
@@ -33,12 +29,12 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
 
-  ollama:              # opcjonalnie: docker compose --profile ollama up -d
+  ollama:              
     image: ollama/ollama:latest
     profiles: ["ollama"]
     volumes: [ollama:/root/.ollama]
     restart: unless-stopped
-    # GPU NVIDIA: odkomentuj
+    # GPU NVIDIA: 
     # deploy:
     #   resources:
     #     reservations:
@@ -47,13 +43,13 @@ services:
   api:
     <<: *backend
     ports: ["8000:8000"]
-    volumes: [hf-cache:/root/.cache/huggingface]     # modele rerankera
+    volumes: [hf-cache:/root/.cache/huggingface]     
 
-  worker-extract:      # CPU: konwersja i ekstrakcja
+  worker-extract:     
     <<: *backend
     command: celery -A app.worker.celery_app worker -Q extract --concurrency=2 --loglevel=info
 
-  worker-embed:        # czeka głównie na Ollamę
+  worker-embed:       
     <<: *backend
     command: celery -A app.worker.celery_app worker -Q embed --concurrency=2 --loglevel=info
 
