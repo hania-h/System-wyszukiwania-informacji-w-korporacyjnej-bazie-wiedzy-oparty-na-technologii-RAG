@@ -27,6 +27,7 @@ SQL_BY_QUESTIONS = text(_SQL.format(col="questions_embedding", extra="AND ch.que
 
 _rerankers: dict = {}
 _gemini = None
+_claude = None
 
 
 
@@ -60,6 +61,7 @@ def _rerank(query: str, candidates: list[dict]) -> list[dict]:
     for c, s in zip(candidates, scores):
         c["rerank_score"] = round(float(s), 4)
     candidates.sort(key=lambda c: c["rerank_score"], reverse=True)
+    log.info("rerank scores: %s", [(c["source_file"], c["rerank_score"]) for c in candidates[:5]])
     if not settings.RERANK_PRECISE:
         return [c for c in candidates if c["rerank_score"] > settings.RERANK_FAST_MIN_SCORE]
     top = candidates[:settings.RERANK_PRECISE_TOP]
@@ -78,6 +80,7 @@ async def retrieve(db: AsyncSession, query: str, collection_ids: list[str]) -> l
               "k": settings.RETRIEVAL_TOP_K}
     lists = [[dict(r._mapping) for r in await db.execute(sql, params)] for sql in (SQL_BY_TEXT, SQL_BY_QUESTIONS)]
     candidates = _rrf(*lists)
+    log.info("vector scores: %s", [round(c["score"], 3) for c in candidates[:5]])
     if not candidates or max(c["score"] for c in candidates) < settings.RAG_MIN_SCORE:
         return []
     candidates = candidates[:settings.RERANK_TOP_K]
@@ -134,8 +137,22 @@ async def _stream_gemini(prompt: str) -> AsyncIterator[str]:
         if chunk.text:
             yield chunk.text
 
+async def _stream_claude(prompt: str) -> AsyncIterator[str]:
+    global _claude
+    from anthropic import AsyncAnthropic
+    if _claude is None:
+        if not settings.ANTHROPIC_API_KEY:
+            raise RuntimeError("Brak ANTHROPIC_API_KEY")
+        _claude = AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY, timeout=settings.LLM_TIMEOUT)
+    async with _claude.messages.stream(
+            model=settings.CLAUDE_MODEL, max_tokens=settings.CLAUDE_MAX_TOKENS, system=SYSTEM_PROMPT,
+            output_config={"effort": settings.CLAUDE_EFFORT},
+            messages=[{"role": "user", "content": prompt}]) as stream:
+        async for text in stream.text_stream:
+            yield text
 
-PROVIDERS = {"ollama": _stream_ollama, "gemini": _stream_gemini}
+
+PROVIDERS = {"ollama": _stream_ollama, "gemini": _stream_gemini, "claude": _stream_claude}
 
 
 async def answer(db: AsyncSession, query: str, collection_ids: list[str]) -> AsyncIterator[tuple[str, object]]:

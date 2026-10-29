@@ -14,7 +14,7 @@ from app.config import load_prompt, settings
 
 log = logging.getLogger(__name__)
 
-SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".doc", ".odt", ".xlsx", ".xls", ".ods", ".pptx", ".ppt"}
+SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".xlsx"}
 VISION_PROMPT = load_prompt("VISION_PROMPT.md", "Opisz szczegółowo co przedstawia ten obraz. Odpowiadaj po polsku.")
 QUESTIONS_PROMPT = load_prompt("QUESTIONS_PROMPT.md", (
     "Poniżej znajduje się fragment dokumentu biznesowego. "
@@ -24,6 +24,7 @@ QUESTIONS_PROMPT = load_prompt("QUESTIONS_PROMPT.md", (
     "Pisz tylko pytania, jedno per linia, bez numeracji ani dodatkowego tekstu.\n\n"
     "Fragment:\n{text}"
 ))
+RASTER_MAX_TEXT_CHARS = int(os.getenv("RASTER_MAX_TEXT_CHARS", "200"))
 
 
 @dataclass
@@ -79,24 +80,41 @@ def _convert_to_pdf(path: Path, work_dir: Path) -> Path:
         raise RuntimeError(f"Konwersja do PDF nie powiodła się: {result.stderr.strip()[:500]}")
     return pdf
 
-
+def _is_horizontal_char(obj) -> bool:
+    if obj.get("object_type") != "char":
+        return True
+    m = obj.get("matrix")
+    if not m:
+        return True
+    return abs(m[1]) < 0.01 and abs(m[2]) < 0.01
+ 
+ 
+def _outside_bboxes(bboxes):
+    def keep(obj) -> bool:
+        if "x0" not in obj or "top" not in obj:
+            return True
+        cx = (obj["x0"] + obj["x1"]) / 2
+        cy = (obj["top"] + obj["bottom"]) / 2
+        return not any(x0 <= cx <= x1 and top <= cy <= bottom for x0, top, x1, bottom in bboxes)
+    return keep
+ 
+ 
 def extract(filename: str, data: bytes, progress=lambda s: None) -> tuple[list[dict], list[Image]]:
-    """Plik (bajty) -> (bloki, obrazy). Każdy obraz trafia do review."""
     import fitz
     import pdfplumber
-
+ 
     ext = os.path.splitext(filename)[1].lower()
     if ext not in SUPPORTED_EXTENSIONS:
         raise ValueError(f"Nieobsługiwany format: {ext}")
-
+ 
     blocks: list[dict] = []
     images: list[Image] = []
-
+ 
     def add_image(png: bytes, page: int, origin: str, w, h):
         img = Image(str(uuid.uuid4()), page, origin, png, w, h)
         images.append(img)
         blocks.append({"type": "image", "image_id": img.id, "page": page})
-
+ 
     with tempfile.TemporaryDirectory(prefix="extract-") as tmp:
         work = Path(tmp)
         src = work / f"input{ext}"
@@ -104,27 +122,43 @@ def extract(filename: str, data: bytes, progress=lambda s: None) -> tuple[list[d
         if ext != ".pdf":
             progress("Konwersja do PDF...")
             src = _convert_to_pdf(src, work)
-
+ 
         fitz_doc = fitz.open(src)
         seen_xrefs: set[int] = set()
+        doc_title = ""  
         try:
             with pdfplumber.open(src) as pdf:
                 total = len(pdf.pages)
-                for page_num, page in enumerate(pdf.pages, start=1):
+                for page_num, raw_page in enumerate(pdf.pages, start=1):
                     progress(f"Ekstrakcja: strona {page_num}/{total}")
                     fitz_page = fitz_doc[page_num - 1]
-
+ 
+                    page = raw_page.filter(_is_horizontal_char)
+ 
+                    full_text = (page.extract_text() or "").strip()
+                    if not doc_title and full_text:
+                        doc_title = full_text.splitlines()[0].strip()[:150]
+ 
+                    table_bboxes = []
                     try:
-                        tables = page.extract_tables() or []
+                        found = page.find_tables()
                     except Exception:
-                        tables = []
-                    for tbl in tables:
-                        if md := _table_to_md(tbl):
-                            blocks.append({"type": "table", "content": md, "page": page_num})
-
-                    if page_text := (page.extract_text() or "").strip():
+                        found = []
+                    for t in found:
+                        try:
+                            md = _table_to_md(t.extract())
+                        except Exception:
+                            md = None
+                        if md:
+                            
+                            content = f"{doc_title}\n\n{md}" if doc_title else md
+                            blocks.append({"type": "table", "content": content, "page": page_num})
+                            table_bboxes.append(t.bbox)
+ 
+                    text_page = page.filter(_outside_bboxes(table_bboxes)) if table_bboxes else page
+                    if page_text := (text_page.extract_text() or "").strip():
                         blocks.append({"type": "text", "content": page_text, "page": page_num})
-
+ 
                     page_images = fitz_page.get_images(full=True)
                     for info in page_images:
                         xref = info[0]
@@ -136,8 +170,10 @@ def extract(filename: str, data: bytes, progress=lambda s: None) -> tuple[list[d
                                 add_image(png[0], page_num, "raster_embedded", png[1], png[2])
                         except Exception as e:
                             log.warning("Pominięto obraz xref=%s: %s", xref, e)
-
-                    if len(fitz_page.get_drawings()) >= settings.VECTOR_DRAWING_THRESHOLD and not page_images:
+ 
+                    if (len(fitz_page.get_drawings()) >= settings.VECTOR_DRAWING_THRESHOLD
+                            and not page_images
+                            and len(full_text) < RASTER_MAX_TEXT_CHARS):
                         zoom = settings.PDF_RASTER_DPI / 72
                         pix = fitz_page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
                         add_image(pix.tobytes("png"), page_num, "vector_rasterized", pix.width, pix.height)

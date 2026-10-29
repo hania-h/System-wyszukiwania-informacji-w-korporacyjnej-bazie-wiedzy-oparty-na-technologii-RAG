@@ -33,7 +33,7 @@ services:
     image: ollama/ollama:latest
     profiles: ["ollama"]
     volumes: [ollama:/root/.ollama]
-    restart: unless-stopped
+    restart: no
     # GPU NVIDIA: 
     # deploy:
     #   resources:
@@ -47,11 +47,11 @@ services:
 
   worker-extract:     
     <<: *backend
-    command: celery -A app.worker.celery_app worker -Q extract --concurrency=2 --loglevel=info
+    command: celery -A app.worker.celery_app worker -Q extract --concurrency=1 --loglevel=info
 
   worker-embed:       
     <<: *backend
-    command: celery -A app.worker.celery_app worker -Q embed --concurrency=2 --loglevel=info
+    command: celery -A app.worker.celery_app worker -Q embed --concurrency=1 --loglevel=info
 
   frontend:
     build:
@@ -61,7 +61,7 @@ services:
     ports: ["3000:3000"]
     depends_on: [api]
     restart: unless-stopped
-    
+
 volumes:
   pgdata:
   ollama:

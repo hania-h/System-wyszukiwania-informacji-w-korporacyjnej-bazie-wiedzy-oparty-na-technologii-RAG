@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.5-flash"
     GEMINI_THINKING_LEVEL: str = "low"
+    ANTHROPIC_API_KEY: str = ""
+    CLAUDE_MODEL: str = "claude-haiku-5-5"
+    CLAUDE_EFFORT: str = "low"
+    CLAUDE_MAX_TOKENS: int = 8000
 
     # Retrieval
     RAG_TOP_K: int = 3

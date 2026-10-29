@@ -6,14 +6,14 @@ import {
   tokens, Me, CollectionInfo, Doc, DocStatus, ReviewImage, GrantInfo, UserItem, AuditEntry, Level,
   listCollections, createCollection, renameCollection, deleteCollection, reindexCollection,
   listGrants, setGrant, revokeGrant, listDocuments, uploadDocuments, deleteDocument, retryDocument,
-  reviewQueue, reviewBatch, reviewOne, imageUrl, listUsers, createUser, updateUser, deleteUser, auditLog,
+  reviewQueue, reviewBatch, imageUrl, listUsers, createUser, updateUser, deleteUser, auditLog,
 } from "@/lib/api";
 import { requireAuth } from "@/lib/auth";
 import styles from "./page.module.css";
 
 type Tab = "collections" | "users" | "audit";
 
-const ACCEPT = ".pdf,.docx,.doc,.odt,.xlsx,.xls,.ods,.pptx,.ppt";
+const ACCEPT = ".pdf,.docx,.xlsx";
 const PROCESSING: DocStatus[] = ["queued", "extracting", "embedding"];
 
 const AUDIT_ACTION_LABELS: Record<string, string> = {
@@ -55,9 +55,7 @@ function describe(d: Doc): string {
   return d.step ?? d.status;
 }
 
-// =========================================================================== modale
 
-/** Potwierdzenie hasłem (operacje nieodwracalne). */
 function ConfirmModal({ title, desc, onConfirm, onCancel }: {
   title: string; desc: string; onConfirm: (pw: string) => Promise<void>; onCancel: () => void;
 }) {
@@ -89,7 +87,7 @@ function ConfirmModal({ title, desc, onConfirm, onCancel }: {
   );
 }
 
-/** Jedno pole tekstowe (np. nowa nazwa, nowe hasło). */
+
 function InputModal({ title, desc, initial = "", type = "text", placeholder, onSubmit, onCancel }: {
   title: string; desc: string; initial?: string; type?: "text" | "password"; placeholder?: string;
   onSubmit: (value: string) => Promise<void>; onCancel: () => void;
@@ -282,7 +280,6 @@ export default function AdminPage() {
   );
 }
 
-// =========================================================================== kolekcja
 
 function CollectionPanel({ col, me, users, logs, appendLog, clearLog, confirmPw, onRename, onDelete, onChanged }: {
   col: CollectionInfo; me: Me; users: UserItem[]; logs: string[];
@@ -302,7 +299,6 @@ function CollectionPanel({ col, me, users, logs, appendLog, clearLog, confirmPw,
   const [pollKey, setPollKey] = useState(0);
   const logBoxRef = useRef<HTMLDivElement>(null);
   const pendingSigRef = useRef("");
-  // Najnowsze callbacki rodzica w referencjach: pętla odpytywania nie restartuje się przy każdym renderze.
   const appendLogRef = useRef(appendLog);
   const onChangedRef = useRef(onChanged);
   appendLogRef.current = appendLog;
@@ -439,6 +435,7 @@ function CollectionPanel({ col, me, users, logs, appendLog, clearLog, confirmPw,
       {isAdmin && (
         <section className={styles.section}>
           <h3 className={styles.sectionTitle}>Dostęp</h3>
+          <p className={styles.hint}>read: pytania w czacie · review: także wgrywanie, usuwanie i opisywanie obrazów. Administratorzy mają dostęp zawsze.</p>
           <div className={styles.list}>
             {grants.length === 0 && <div className={styles.empty}>Nikt poza administratorami nie ma dostępu.</div>}
             {grants.map(g => (
@@ -535,21 +532,26 @@ function CollectionPanel({ col, me, users, logs, appendLog, clearLog, confirmPw,
   );
 }
 
-// =========================================================================== review
 
 function ReviewPanel({ colId, items, onDone }: { colId: string; items: ReviewImage[]; onDone: () => Promise<void> }) {
+  type Decision = "approve" | "skip";
   const [descs, setDescs] = useState<Record<string, string>>({});
-  const [skipped, setSkipped] = useState<Record<string, boolean>>({});
+  const [decisions, setDecisions] = useState<Record<string, Decision>>({});
   const [images, setImages] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState<string | null>(null);   // id obrazu albo "all"
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [missing, setMissing] = useState<Set<string>>(new Set());
 
-  // Domyślny tekst: zapisany opis albo podpowiedź AI. Zachowuje to, co już wpisano.
+  
   useEffect(() => {
     setDescs(prev => {
       const next: Record<string, string> = {};
       for (const it of items) next[it.id] = prev[it.id] ?? it.description ?? it.ai_suggestion ?? "";
+      return next;
+    });
+
+    setDecisions(prev => {
+      const next: Record<string, Decision> = {};
+      for (const it of items) if (prev[it.id]) next[it.id] = prev[it.id];
       return next;
     });
   }, [items]);
@@ -571,38 +573,58 @@ function ReviewPanel({ colId, items, onDone }: { colId: string; items: ReviewIma
     return () => { cancelled = true; created.forEach(u => URL.revokeObjectURL(u)); };
   }, [items]);
 
-  function itemPayload(it: ReviewImage) {
-    return skipped[it.id] ? { skip: true } : { description: (descs[it.id] ?? "").trim() };
+  
+  function toggle(id: string, d: Decision) {
+    setErr("");
+    if (d === "approve" && !(descs[id] ?? "").trim()) { setErr("Nie można zatwierdzić pustego opisu"); return; }
+    setDecisions(prev => {
+      const next = { ...prev };
+      if (next[id] === d) delete next[id]; else next[id] = d;
+      return next;
+    });
   }
 
-  async function saveOne(it: ReviewImage) {
-    setErr("");
-    if (!skipped[it.id] && !(descs[it.id] ?? "").trim()) { setMissing(new Set([it.id])); return; }
-    setBusy(it.id);
-    try { await reviewOne(it.id, itemPayload(it)); await onDone(); }
-    catch (e) { setErr(errMsg(e)); }
-    finally { setBusy(null); }
+  
+  function edit(id: string, v: string) {
+    setDescs(prev => ({ ...prev, [id]: v }));
+    setDecisions(prev => {
+      if (prev[id] !== "approve") return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
   }
 
-  async function saveAll() {
+  const decided = items.filter(it => decisions[it.id]);
+
+  async function save() {
     setErr("");
-    const empty = items.filter(it => !skipped[it.id] && !(descs[it.id] ?? "").trim()).map(it => it.id);
-    setMissing(new Set(empty));
-    if (empty.length) { setErr(`Uzupełnij opis albo zaznacz „Pomiń” (brakuje: ${empty.length})`); return; }
-    setBusy("all");
+    if (!decided.length) return;
+    setBusy(true);
     try {
-      await reviewBatch(colId, items.map(it => ({ image_id: it.id, ...itemPayload(it) })));
+      await reviewBatch(colId, decided.map(it => decisions[it.id] === "skip"
+        ? { image_id: it.id, skip: true }
+        : { image_id: it.id, description: (descs[it.id] ?? "").trim() }));
       await onDone();
     } catch (e) { setErr(errMsg(e)); }
-    finally { setBusy(null); }
+    finally { setBusy(false); }
   }
+
+  const btn = (active: boolean, color: string): CSSProperties => ({
+    fontSize: 11, fontWeight: 500, padding: "4px 12px", borderRadius: 4, cursor: busy ? "not-allowed" : "pointer",
+    fontFamily: "inherit", border: `1px solid ${active ? color : "#d5d5d5"}`,
+    background: active ? color : "#fff", color: active ? "#fff" : "#555",
+  });
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {items.map(it => {
-        const isSkipped = !!skipped[it.id];
+        const d = decisions[it.id];
         return (
-          <div key={it.id} style={{ border: `1px solid ${missing.has(it.id) ? "#f5c0c0" : "#f0f0f0"}`, borderRadius: 8, padding: 14, background: "#fafafa" }}>
+          <div key={it.id} style={{
+            border: `1px solid ${d === "approve" ? "#c0e8c8" : "#f0f0f0"}`, borderRadius: 8, padding: 14,
+            background: d === "approve" ? "#f0faf0" : d === "skip" ? "#f5f5f5" : "#fafafa", opacity: d === "skip" ? 0.6 : 1,
+          }}>
             <div style={{ fontSize: 11, color: "#999", marginBottom: 8 }}>
               {it.filename} · str. {it.page_num ?? "?"} · {it.origin === "vector_rasterized" ? "diagram" : "obraz"}
               {it.width && it.height ? ` · ${it.width}×${it.height}` : ""}
@@ -619,38 +641,44 @@ function ReviewPanel({ colId, items, onDone }: { colId: string; items: ReviewIma
               </div>
             )}
             <textarea
-              style={{ width: "100%", minHeight: 72, fontSize: 12, padding: "6px 8px", border: "1px solid #e0e0e0", borderRadius: 6, fontFamily: "inherit", resize: "vertical", background: isSkipped ? "#f5f5f5" : "#fff", color: isSkipped ? "#bbb" : "#1a1a1a", boxSizing: "border-box" }}
+              style={{ width: "100%", minHeight: 72, fontSize: 12, padding: "6px 8px", border: "1px solid #e0e0e0", borderRadius: 6, fontFamily: "inherit", resize: "vertical", background: d === "skip" ? "#f5f5f5" : "#fff", color: d === "skip" ? "#bbb" : "#1a1a1a", boxSizing: "border-box" }}
               placeholder="Opisz wszystko, co widać: teksty, liczby, elementy i relacje między nimi..."
               value={descs[it.id] ?? ""}
-              disabled={isSkipped}
-              onChange={e => { const v = e.target.value; setDescs(prev => ({ ...prev, [it.id]: v })); }}
+              disabled={d === "skip" || busy}
+              onChange={e => edit(it.id, e.target.value)}
             />
-            {it.ai_suggestion && !isSkipped && (
-              <div style={{ fontSize: 11, color: "#a07000", marginTop: 4 }}>Wstępny opis wygenerowało AI: sprawdź go przed zapisaniem.</div>
+            {it.ai_suggestion && d !== "skip" && d !== "approve" && (
+              <div style={{ fontSize: 11, color: "#a07000", marginTop: 4 }}>Wstępny opis wygenerowało AI: sprawdź go i zatwierdź.</div>
             )}
-            <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 6 }}>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#888", cursor: "pointer" }}>
-                <input type="checkbox" checked={isSkipped} onChange={e => { const v = e.target.checked; setSkipped(prev => ({ ...prev, [it.id]: v })); }} />
-                Pomiń ten obraz (nie będzie zaindeksowany)
-              </label>
-              <button className={styles.btnSm} style={{ marginLeft: "auto" }} disabled={busy !== null} onClick={() => saveOne(it)}>
-                {busy === it.id ? "Zapisywanie..." : isSkipped ? "Zapisz pominięcie" : "Zapisz ten opis"}
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+              <span style={{ fontSize: 12, color: d === "approve" ? "#2a7a3b" : "#999", marginRight: "auto" }}>
+                {d === "approve" ? "Opis zatwierdzony" : d === "skip" ? "Pominięty (nie będzie zaindeksowany)" : "Bez decyzji"}
+              </span>
+              <button style={btn(d === "skip", "#888")} disabled={busy} onClick={() => toggle(it.id, "skip")}>
+                {d === "skip" ? "Cofnij pominięcie" : "Pomiń"}
+              </button>
+              <button style={btn(d === "approve", "#2a7a3b")} disabled={busy} onClick={() => toggle(it.id, "approve")}>
+                {d === "approve" ? "Cofnij zatwierdzenie" : "Zatwierdź opis"}
               </button>
             </div>
           </div>
         );
       })}
       {err && <div style={{ fontSize: 13, color: "#c00" }}>{err}</div>}
-      <button
-        style={{ alignSelf: "flex-start", fontSize: 12, fontWeight: 500, padding: "8px 18px", background: "#1a1a1a", color: "#fff", border: "none", borderRadius: 6, cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.6 : 1 }}
-        disabled={busy !== null} onClick={saveAll}>
-        {busy === "all" ? "Zapisywanie..." : `Zatwierdź wszystko (${items.length})`}
-      </button>
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <button
+          style={{ fontSize: 12, fontWeight: 500, padding: "8px 18px", background: "#1a1a1a", color: "#fff", border: "none", borderRadius: 6, cursor: busy || !decided.length ? "not-allowed" : "pointer", opacity: busy || !decided.length ? 0.5 : 1 }}
+          disabled={busy || !decided.length} onClick={save}>
+          {busy ? "Zapisywanie..." : `Zapisz (${decided.length} z ${items.length})`}
+        </button>
+        {decided.length > 0 && decided.length < items.length && (
+          <span style={{ fontSize: 12, color: "#999" }}>Obrazy bez decyzji zostaną w kolejce.</span>
+        )}
+      </div>
     </div>
   );
 }
 
-// =========================================================================== użytkownicy
 
 function UsersTab({ me, users, refresh, confirmPw, askInput, closeModal }: {
   me: Me; users: UserItem[]; refresh: () => Promise<void>;
@@ -744,7 +772,6 @@ function UsersTab({ me, users, refresh, confirmPw, askInput, closeModal }: {
   );
 }
 
-// =========================================================================== historia
 
 function AuditTab({ collections }: { collections: CollectionInfo[] }) {
   const [audit, setAudit] = useState<AuditEntry[]>([]);
