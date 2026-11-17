@@ -78,6 +78,7 @@ async def retrieve(db: AsyncSession, query: str, collection_ids: list[str]) -> l
     emb = await _embed_query(query)
     params = {"emb": "[" + ",".join(map(str, emb)) + "]", "cids": list(collection_ids),
               "k": settings.RETRIEVAL_TOP_K}
+    await db.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
     lists = [[dict(r._mapping) for r in await db.execute(sql, params)] for sql in (SQL_BY_TEXT, SQL_BY_QUESTIONS)]
     candidates = _rrf(*lists)
     log.info("vector scores: %s", [round(c["score"], 3) for c in candidates[:5]])

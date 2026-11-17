@@ -117,7 +117,7 @@ async def ask(data: AskIn, user: User = Depends(current_user), db: AsyncSession 
         allowed = set(data.collection_ids)
     if not allowed:
         raise HTTPException(403, "Nie masz dostępu do żadnej kolekcji")
-    log.info("ask user=%s q=%r", user.email, data.question[:80])
+    log.info("ask user=%s len=%d", user.email)
 
     async def stream():
         yield ": ping\n\n"
