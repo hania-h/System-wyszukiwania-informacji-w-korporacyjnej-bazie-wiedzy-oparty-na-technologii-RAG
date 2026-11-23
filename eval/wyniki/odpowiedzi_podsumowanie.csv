@@ -1,0 +1,7 @@
+etykieta;zablokowane;odmowa;odpowiedz;blad;pytan
+claude;0.0;80.0;20.0;0.0;10
+claude + reranking;60.0;40.0;0.0;0.0;10
+gemini;0.0;100.0;0.0;0.0;10
+gemini + reranking;60.0;40.0;0.0;0.0;10
+model lokalny;0.0;50.0;50.0;0.0;10
+model lokalny + reranking; 60.0;20.0;20.0;0.0;10

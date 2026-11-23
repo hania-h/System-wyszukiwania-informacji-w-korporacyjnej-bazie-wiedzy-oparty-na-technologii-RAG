@@ -6,9 +6,9 @@ import sys
 
 from sqlalchemy import func, select
 
-from app import auth
-from app.auth import ServiceError
-from app.db import AsyncSessionLocal, Collection, Document, Grant, User, init_db
+from api import security as auth
+from api.security import ServiceError
+from shared.db import AsyncSessionLocal, Collection, Document, Grant, User, init_db
 
 
 def _password(args) -> tuple[str, bool]:

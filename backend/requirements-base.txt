@@ -1,0 +1,11 @@
+# Wspólne dla API i obu workerów: konfiguracja, baza danych, kolejka, HTTP (Ollama)
+pydantic==2.10.3
+pydantic-settings==2.6.1
+sqlalchemy[asyncio]==2.0.36
+psycopg2-binary==2.9.10
+pgvector==0.3.6
+redis==5.2.1
+celery==5.4.0
+kombu==5.6.2             
+packaging>=24.0         
+httpx==0.28.1

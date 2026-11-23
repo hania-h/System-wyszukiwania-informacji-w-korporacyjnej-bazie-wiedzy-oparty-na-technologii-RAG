@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
-from app.config import settings
+from shared.config import settings
 
 EMBEDDING_DIM = 1024  # bge-m3
 
@@ -146,7 +146,6 @@ class AuditLog(Base):
     collection_id: Mapped[str | None] = mapped_column(String(36), index=True)
     target: Mapped[str | None] = mapped_column(String(500))
     detail: Mapped[dict | None] = mapped_column(JSONB)
-
 
 
 @lru_cache

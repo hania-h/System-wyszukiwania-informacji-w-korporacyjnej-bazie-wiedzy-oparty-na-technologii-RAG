@@ -1,4 +1,4 @@
-// Klient API backendu firmowyGPT (wersja core).
+// Klient API backendu.
 // Adres API: NEXT_PUBLIC_API_URL (wkompilowany przy budowaniu), pusty = ten sam adres co frontend.
 
 export const API = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
@@ -93,6 +93,8 @@ async function request<T>(path: string, init: RequestInit & { json?: unknown } =
 export const login = (email: string, password: string) =>
   request<{ access_token: string }>("/auth/login", { method: "POST", json: { email, password } });
 export const getMe = () => request<Me>("/me");
+export const changePassword = (current_password: string, new_password: string) =>
+  request<{ access_token: string }>("/auth/change-password", { method: "POST", json: { current_password, new_password } });
 export const canUsePanel = (me: Me) => me.is_admin || me.collections.some(c => c.level === "review");
 
 // ---------------------------------------------------------------- kolekcje i dostęp
@@ -150,6 +152,17 @@ export const updateUser = (id: string, patch: Partial<{ full_name: string; is_ad
 export const deleteUser = (id: string, password: string) =>
   request<void>(`/admin/users/${id}`, { method: "DELETE", json: { password } });
 export const auditLog = () => request<AuditEntry[]>("/admin/audit-log?limit=1000");
+
+export const MIN_PASSWORD_LENGTH = 8;
+export const LEVEL_LABEL: Record<Level, string> = { read: "odczyt", review: "edycja" };
+
+/** Polska odmiana: plural(5, ["kolekcja", "kolekcje", "kolekcji"]) → "kolekcji". */
+export function plural(n: number, [one, few, many]: [string, string, string]): string {
+  if (n === 1) return one;
+  const d = n % 10, h = n % 100;
+  return d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many;
+}
+export const isEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim());
 
 // ---------------------------------------------------------------- czat (SSE przez fetch)
 

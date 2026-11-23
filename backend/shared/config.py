@@ -14,7 +14,7 @@ class Settings(BaseSettings):
         out = {}
         for key, value in values.items():
             if isinstance(value, str):
-                value = value.split(" #", 1)[0].strip()     
+                value = value.split(" #", 1)[0].strip()
                 if not value:
                     continue
             elif value is None:
@@ -22,17 +22,17 @@ class Settings(BaseSettings):
             out[key] = value
         return out
 
-    # Infrastruktura 
+    # Infrastruktura
     DATABASE_URL: str = "postgresql+asyncpg://rag:rag@db/rag"
-    REDIS_URL: str = "redis://redis:6379/0"         
+    REDIS_URL: str = "redis://redis:6379/0"
     DEBUG: bool = False
-    DOCS_ENABLED: bool = True                        
+    DOCS_ENABLED: bool = True
     CORS_ORIGINS: list[str] = []
     PROMPTS_DIR: str = str(Path(__file__).resolve().parent.parent / "prompts")
     MAX_UPLOAD_MB: int = 50
 
-    # Auth 
-    JWT_SECRET_KEY: str = ""                         
+    # Auth
+    JWT_SECRET_KEY: str = ""
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
     MIN_PASSWORD_LENGTH: int = 8
     LOGIN_MAX_ATTEMPTS: int = 5
@@ -45,8 +45,9 @@ class Settings(BaseSettings):
     EMBED_BATCH_SIZE: int = 32
     EMBED_TIMEOUT: float = 600
 
-    # Odpowiedzi 
-    LLM_PROVIDER: str = "ollama"                     #
+    # Odpowiedzi
+    LLM_PROVIDER: str = "ollama"                     # ollama | gemini | claude
+    LLM_MODEL: str = "qwen2.5:7b"
     LLM_TIMEOUT: float = 180
     MAX_TOKENS: int = 1024
     TEMPERATURE: float = 0.1
@@ -72,7 +73,7 @@ class Settings(BaseSettings):
     RERANK_PRECISE_MIN_SCORE: float = 0.05
     RERANK_FAST_MIN_SCORE: float = -4.0
 
-    # Indeksowanie 
+    # Indeksowanie
     CHUNK_SIZE: int = 350
     CHUNK_OVERLAP: int = 50
     MIN_CHUNK_WORDS: int = 20
@@ -81,8 +82,8 @@ class Settings(BaseSettings):
     QUESTIONS_TIMEOUT: float = 300
     CONVERT_TIMEOUT: int = 180
 
-    # Obrazy 
-    VISION_SUGGEST: bool = False                     
+    # Obrazy
+    VISION_SUGGEST: bool = False
     VISION_MODEL: str = "llava:7b"
     VISION_TIMEOUT: float = 120
     MIN_IMAGE_WIDTH: int = 100
@@ -90,10 +91,10 @@ class Settings(BaseSettings):
     VECTOR_DRAWING_THRESHOLD: int = 15
     PDF_RASTER_DPI: int = 150
 
-    # Worker 
+    # Worker
     TASK_MAX_RETRIES: int = 3
-    TASK_RETRY_DELAY: int = 30                       
-    TASK_VISIBILITY_TIMEOUT: int = 6 * 3600         
+    TASK_RETRY_DELAY: int = 30
+    TASK_VISIBILITY_TIMEOUT: int = 6 * 3600
 
     @property
     def sync_database_url(self) -> str:

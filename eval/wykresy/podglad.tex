@@ -1,0 +1,13 @@
+% Podgląd wszystkich wykresów: pdflatex podglad.tex (w folderze eval/wykresy)
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}\usepackage[utf8]{inputenc}\usepackage[polish]{babel}
+\usepackage[margin=2cm]{geometry}\usepackage{pgfplots,pgfplotstable}\pgfplotsset{compat=1.17}
+\def\wynikiDir{../wyniki}
+\begin{document}
+\input{wspolne.tex}
+\section*{Rozkład wyników rerankera}\input{rerank.tex}
+\section*{Trafność wyszukiwania}\input{trafnosc.tex}
+\section*{Pytania bez pokrycia w dokumentach}\input{odpowiedzi.tex}
+\section*{Zużycie pamięci}\input{pamiec.tex}
+\section*{Skalowanie workerów}\input{skalowanie.tex}
+\end{document}

@@ -8,6 +8,11 @@
     "start": "next start"
   },
   "dependencies": {
+    "@mantine/core": "^7.17.8",
+    "@mantine/dropzone": "^7.17.8",
+    "@mantine/hooks": "^7.17.8",
+    "@mantine/notifications": "^7.17.8",
+    "@tabler/icons-react": "^3.52.0",
     "next": "15.5.28",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

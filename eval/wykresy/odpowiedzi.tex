@@ -1,0 +1,13 @@
+% Wynik dla pytań bez pokrycia w dokumentach, osobno dla każdego przebiegu (etykiety, np. modeli).
+\pgfplotstableread[col sep=semicolon]{\wynikiDir/odpowiedzi_podsumowanie.csv}\tabOdp
+\begin{tikzpicture}
+\begin{axis}[styl, xbar stacked, bar width=14pt, xmin=0, xmax=100, xlabel={odsetek pytań [\%]},
+    ytick=data, yticklabels from table={\tabOdp}{etykieta}, y dir=reverse, enlarge y limits=0.3,
+    height=4.5cm, xmajorgrids, legend columns=4, legend style={at={(0.5,1.03)}, anchor=south},
+    /tikz/every even column/.append style={column sep=8pt}]
+  \addplot[fill=kC, draw=none] table[x=zablokowane, y expr=\coordindex] {\tabOdp}; \addlegendentry{zablokowane progiem}
+  \addplot[fill=kA, draw=none] table[x=odmowa, y expr=\coordindex] {\tabOdp}; \addlegendentry{odmowa modelu}
+  \addplot[fill=kD, draw=none] table[x=odpowiedz, y expr=\coordindex] {\tabOdp}; \addlegendentry{odpowiedź}
+  \addplot[fill=kF, draw=none] table[x=blad, y expr=\coordindex] {\tabOdp}; \addlegendentry{błąd}
+\end{axis}
+\end{tikzpicture}

@@ -1,0 +1,13 @@
+% Wspólne ustawienia wykresów. W preambule pracy: \usepackage{pgfplots,pgfplotstable} \pgfplotsset{compat=1.17}
+% i przed wykresami: \def\wynikiDir{eval/wyniki} (ścieżka do folderu z wynikami względem pliku głównego).
+\providecommand{\wynikiDir}{../wyniki}
+\definecolor{kA}{HTML}{2F6B9A}\definecolor{kB}{HTML}{E08A2E}\definecolor{kC}{HTML}{5B9E5F}
+\definecolor{kD}{HTML}{B5473A}\definecolor{kE}{HTML}{7D6BA8}\definecolor{kF}{HTML}{8C8C8C}\definecolor{kG}{HTML}{C9A227}
+\pgfplotsset{
+  wynik/.style={/pgf/number format/.cd, use comma, 1000 sep={}},
+  discard if not/.style 2 args={x filter/.append code={%
+    \edef\tempa{\thisrow{#1}}\edef\tempb{#2}\ifx\tempa\tempb\else\def\pgfmathresult{inf}\fi}},
+  styl/.style={width=0.9\linewidth, height=6.5cm, tick label style={font=\small}, label style={font=\small},
+    legend style={font=\small, draw=none, fill=none}, grid style={gray!25}, axis lines*=left, wynik},
+}
+\IfFileExists{\wynikiDir/progi.tex}{\input{\wynikiDir/progi.tex}}{\def\progRerank{0}\def\progWektor{0}\def\modelRerank{?}}

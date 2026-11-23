@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.config import load_prompt, settings
+from shared.config import load_prompt, settings
 
 log = logging.getLogger(__name__)
 
@@ -28,7 +28,6 @@ SQL_BY_QUESTIONS = text(_SQL.format(col="questions_embedding", extra="AND ch.que
 _rerankers: dict = {}
 _gemini = None
 _claude = None
-
 
 
 async def _embed_query(query: str) -> list[float]:
@@ -93,7 +92,6 @@ async def retrieve(db: AsyncSession, query: str, collection_ids: list[str]) -> l
     return candidates[:settings.RAG_TOP_K]
 
 
-
 def build_prompt(query: str, chunks: list[dict]) -> str:
     parts = []
     for i, ch in enumerate(chunks, 1):
@@ -149,8 +147,8 @@ async def _stream_claude(prompt: str) -> AsyncIterator[str]:
             model=settings.CLAUDE_MODEL, max_tokens=settings.CLAUDE_MAX_TOKENS, system=SYSTEM_PROMPT,
             output_config={"effort": settings.CLAUDE_EFFORT},
             messages=[{"role": "user", "content": prompt}]) as stream:
-        async for text in stream.text_stream:
-            yield text
+        async for piece in stream.text_stream:
+            yield piece
 
 
 PROVIDERS = {"ollama": _stream_ollama, "gemini": _stream_gemini, "claude": _stream_claude}

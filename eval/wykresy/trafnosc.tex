@@ -1,0 +1,9 @@
+% Odsetek pytań, dla których właściwy fragment jest wśród k pierwszych źródeł odpowiedzi (Hit@k).
+\begin{tikzpicture}
+\begin{axis}[styl, ybar, bar width=18pt, ymin=0, ymax=105, xtick=data,
+    xlabel={liczba pierwszych źródeł $k$}, ylabel={pytania z właściwym fragmentem [\%]},
+    nodes near coords, nodes near coords style={font=\small,
+      /pgf/number format/.cd, fixed, fixed zerofill, precision=1, use comma}, ymajorgrids, enlarge x limits=0.15]
+  \addplot[fill=kA, draw=none] table[col sep=semicolon, x=k, y=procent] {\wynikiDir/trafnosc_k.csv};
+\end{axis}
+\end{tikzpicture}

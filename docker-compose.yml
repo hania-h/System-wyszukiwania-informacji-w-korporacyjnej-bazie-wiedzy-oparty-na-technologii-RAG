@@ -1,11 +1,10 @@
 x-backend: &backend
-  build: ./backend
   env_file: .env
-  environment:    
+  environment:
     DATABASE_URL: postgresql+asyncpg://rag:${POSTGRES_PASSWORD:-rag}@db/rag
     REDIS_URL: redis://redis:6379/0
   extra_hosts:
-    - "host.docker.internal:host-gateway"    
+    - "host.docker.internal:host-gateway"
   depends_on:
     db: { condition: service_healthy }
     redis: { condition: service_started }
@@ -29,12 +28,12 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
 
-  ollama:              
+  ollama:
     image: ollama/ollama:latest
     profiles: ["ollama"]
     volumes: [ollama:/root/.ollama]
-    restart: no
-    # GPU NVIDIA: 
+    restart: "no"
+    # GPU NVIDIA:
     # deploy:
     #   resources:
     #     reservations:
@@ -42,16 +41,21 @@ services:
 
   api:
     <<: *backend
+    build: { context: ./backend, target: api }
     ports: ["8000:8000"]
-    volumes: [hf-cache:/root/.cache/huggingface]     
+    volumes:
+      - hf-cache:/root/.cache/huggingface
+      - ./eval:/eval
 
-  worker-extract:     
+  worker-extract:
     <<: *backend
-    command: celery -A app.worker.celery_app worker -Q extract --concurrency=1 --loglevel=info
+    build: { context: ./backend, target: worker-extract }
+    command: celery -A worker_extract.tasks.celery_app worker -Q extract --concurrency=1 --loglevel=info
 
-  worker-embed:       
+  worker-embed:
     <<: *backend
-    command: celery -A app.worker.celery_app worker -Q embed --concurrency=1 --loglevel=info
+    build: { context: ./backend, target: worker-embed }
+    command: celery -A worker_embed.tasks.celery_app worker -Q embed --concurrency=1 --loglevel=info
 
   frontend:
     build:

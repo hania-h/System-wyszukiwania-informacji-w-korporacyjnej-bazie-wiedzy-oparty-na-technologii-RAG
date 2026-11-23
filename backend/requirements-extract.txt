@@ -1,0 +1,4 @@
+# Tylko worker ekstrakcji
+pymupdf==1.25.1
+pdfplumber==0.11.4
+Pillow==11.0.0
