@@ -76,6 +76,3 @@ nginx/certs/
 *.tsbuildinfo
 
 eval/wyniki/progi_dane.json
-
-
-*.zip

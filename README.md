@@ -18,14 +18,16 @@ a nie zmierzono.
 | Wolne miejsce na dysku | 25 GB | 40 GB |
 | Karta graficzna | niewymagana | obsługiwana przez Ollamę, np. NVIDIA z min. 8 GB pamięci |
 
-Najwięcej pamięci i miejsca zajmują modele: bge-m3 (wektory), qwen2.5:7b (odpowiedzi przy
-`LLM_PROVIDER=ollama`), qwen2.5:3b (pytania przykładowe, jeśli włączone) i reranker. Przy modelu
+Najwięcej pamięci i miejsca zajmują modele: bge-m3 (wektory), model odpowiedzi `LLM_MODEL` przy
+`LLM_PROVIDER=ollama` (domyślnie qwen2.5:3b), qwen2.5:3b do pytań przykładowych (jeśli włączone)
+i reranker (jeśli włączony). Przy modelu
 chmurowym wymagania pamięci są mniejsze, a karta graficzna skraca czas odpowiedzi modelu lokalnego.
 
 ### Oprogramowanie
 
 - **Docker** z Docker Compose v2 (polecenie `docker compose`),
-- **Ollama**, zainstalowana na komputerze (zalecane) albo uruchamiana w kontenerze,
+- **Ollama**, zainstalowana na komputerze (zalecane) albo uruchamiana w kontenerze; jest potrzebna
+  zawsze, także przy modelu chmurowym, ponieważ wyznacza reprezentacje wektorowe (bge-m3),
 - przeglądarka internetowa,
 - opcjonalnie klucz API Gemini lub Claude, jeśli odpowiedzi ma generować model chmurowy.
 
@@ -87,13 +89,15 @@ W pliku `.env` trzeba ustawić co najmniej:
 
 | Zmienna | Wartość |
 |---|---|
-| `JWT_SECRET_KEY` | losowy klucz, np. wynik `python -c "import secrets; print(secrets.token_hex(32))"` |
+| `JWT_SECRET_KEY` | losowy klucz, min. 32 znaki, np. wynik `python -c "import secrets; print(secrets.token_hex(32))"` |
 | `POSTGRES_PASSWORD` | hasło bazy danych (litery i cyfry); po pierwszym uruchomieniu nie należy go zmieniać |
-| `LLM_PROVIDER` | `ollama` (model lokalny), `gemini` albo `claude` |
-| `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` | klucz dostawcy, tylko przy modelu chmurowym |
-| `SERVER_NAMES` | nazwy lub adresy, pod którymi system będzie otwierany (domyślnie `localhost`) |
+| `LLM_PROVIDER` | `gemini` (domyślnie), `claude` albo `ollama` (model lokalny, bez klucza API) |
+| `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` | klucz dostawcy; przy domyślnym `gemini` wymagany `GEMINI_API_KEY` |
 
-Pozostałe ustawienia mają wartości domyślne i są opisane w `.env.example`.
+Bez klucza API należy ustawić `LLM_PROVIDER=ollama`; model odpowiedzi wskazuje wtedy `LLM_MODEL`.
+System jest domyślnie dostępny pod adresem `localhost`. Aby otwierać go pod inną nazwą lub adresem IP,
+należy dopisać do `.env` zmienną `SERVER_NAMES`, np. `SERVER_NAMES=localhost 192.168.1.10`.
+Pozostałe ustawienia mają wartości domyślne i można ich nie zmieniać.
 
 ### 2. Wybór wariantu Ollamy
 
@@ -140,6 +144,14 @@ i zalogować się kontem administratora.
 
 Pierwsze kroki: utworzenie kolekcji, wgranie do niej dokumentów (PDF, DOCX, XLSX), rozpatrzenie obrazów
 w recenzji i, po uzyskaniu przez dokumenty statusu *zaindeksowany*, zadanie pytania w widoku rozmowy.
+
+### Dokumenty przykładowe
+
+Folder `pliki_testowe/` zawiera dwa fikcyjne regulaminy pracy (Firma A i Firma B) oraz plik
+`pytania.csv` z przykładowymi pytaniami, oczekiwanymi odpowiedziami i miejscem odpowiedzi w dokumencie.
+Po wgraniu obu regulaminów do jednej kolekcji można zadać pytania z tego pliku i porównać odpowiedzi
+systemu z oczekiwanymi. Regulamin firmy B zawiera schemat organizacyjny narysowany kształtami programu
+Word, który system wykrywa i przekazuje do recenzji obrazów.
 
 ### Zatrzymanie i ponowne uruchomienie
 
