@@ -82,6 +82,49 @@ def _outside_bboxes(bboxes):
     return keep
 
 
+def _diagram_regions(fitz_page, table_bboxes, image_rects) -> list[tuple[float, float, float, float]]:
+    gap = settings.DIAGRAM_GAP
+    tables = [(x0 - 3, y0 - 3, x1 + 3, y1 + 3) for x0, y0, x1, y1 in table_bboxes]
+
+    def inside(r, b):
+        return r[0] >= b[0] and r[1] >= b[1] and r[2] <= b[2] and r[3] <= b[3]
+
+    def near(a, b):
+        return a[0] - gap <= b[2] and b[0] - gap <= a[2] and a[1] - gap <= b[3] and b[1] - gap <= a[3]
+
+    groups: list[list] = []          # [x0, y0, x1, y1, liczba elementów, liczba figur]
+    for d in fitz_page.get_drawings():
+        r = tuple(d["rect"])
+        if any(inside(r, t) for t in tables):
+            continue
+        items = d.get("items") or []
+        box = (d.get("fill") is not None or any(i[0] == "re" for i in items)
+               or (len(items) >= 3 and r[2] - r[0] > 5 and r[3] - r[1] > 5))
+        g = [*r, 1, int(box)]
+        for other in [o for o in groups if near(o, g)]:
+            groups.remove(other)
+            g = [min(g[0], other[0]), min(g[1], other[1]), max(g[2], other[2]), max(g[3], other[3]),
+                 g[4] + other[4], g[5] + other[5]]
+        groups.append(g)
+    merged = True
+    while merged:                    # skupiska, które po rozrośnięciu zaczęły się stykać
+        merged = False
+        for i, a in enumerate(groups):
+            for b in groups[i + 1:]:
+                if near(a, b):
+                    groups.remove(b)
+                    groups[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]),
+                                 a[4] + b[4], a[5] + b[5]]
+                    merged = True
+                    break
+            if merged:
+                break
+    return [tuple(g[:4]) for g in groups
+            if g[4] >= settings.DIAGRAM_MIN_SHAPES and g[5] >= 3
+            and g[2] - g[0] >= 100 and g[3] - g[1] >= 50
+            and not any(g[0] < ir[2] and ir[0] < g[2] and g[1] < ir[3] and ir[1] < g[3] for ir in image_rects)]
+
+
 def extract(filename: str, data: bytes, progress=lambda s: None) -> tuple[list[dict], list[Image]]:
     import fitz
     import pdfplumber
@@ -154,12 +197,21 @@ def extract(filename: str, data: bytes, progress=lambda s: None) -> tuple[list[d
                         except Exception as e:
                             log.warning("Pominięto obraz xref=%s: %s", xref, e)
 
+                    zoom = fitz.Matrix(settings.PDF_RASTER_DPI / 72, settings.PDF_RASTER_DPI / 72)
                     if (len(fitz_page.get_drawings()) >= settings.VECTOR_DRAWING_THRESHOLD
                             and not page_images
                             and len(full_text) < RASTER_MAX_TEXT_CHARS):
-                        zoom = settings.PDF_RASTER_DPI / 72
-                        pix = fitz_page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
+                        # strona będąca w całości schematem: zapis całej strony
+                        pix = fitz_page.get_pixmap(matrix=zoom)
                         add_image(pix.tobytes("png"), page_num, "vector_rasterized", pix.width, pix.height)
+                    else:
+                        # schemat na stronie z tekstem: zapis samego obszaru schematu
+                        image_rects = [tuple(r) for info in page_images for r in fitz_page.get_image_rects(info[0])]
+                        for x0, y0, x1, y1 in _diagram_regions(fitz_page, table_bboxes, image_rects):
+                            m = 6
+                            clip = fitz.Rect(x0 - m, y0 - m, x1 + m, y1 + m) & fitz_page.rect
+                            pix = fitz_page.get_pixmap(matrix=zoom, clip=clip)
+                            add_image(pix.tobytes("png"), page_num, "vector_rasterized", pix.width, pix.height)
         finally:
             fitz_doc.close()
     return blocks, images

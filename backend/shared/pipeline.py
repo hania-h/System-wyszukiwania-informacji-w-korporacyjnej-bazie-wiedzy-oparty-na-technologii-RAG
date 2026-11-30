@@ -1,6 +1,8 @@
 import logging
+import subprocess
 import uuid
 
+import httpx
 from celery import Celery
 from sqlalchemy import select
 
@@ -11,7 +13,6 @@ log = logging.getLogger(__name__)
 
 SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".xlsx"}
 
-# Kontrakt kolejki: usługi znają tylko nazwy zadań, nie ich kod.
 TASK_EXTRACT = "documents.extract"
 TASK_EMBED = "documents.embed"
 
@@ -41,7 +42,6 @@ def new_job(doc: Document, status: str, step: str) -> str:
 
 
 def dispatch(doc_id: str, job_id: str, status: str) -> None:
-    """Zleca zadanie po nazwie: zlecający nie importuje kodu workera."""
     celery_app.send_task(TASK_EXTRACT if status == "queued" else TASK_EMBED, args=[doc_id, job_id])
 
 
@@ -59,6 +59,30 @@ def update(doc_id: str, job_id: str, **fields) -> None:
         for k, v in fields.items():
             setattr(doc, k, v)
         db.commit()
+
+
+def error_message(stage: str, e: Exception, after_retries: bool = False) -> str:
+    retried = "Automatyczne ponowienia nie powiodły się. " if after_retries else ""
+    name, text = type(e).__name__, str(e).lower()
+    if isinstance(e, subprocess.TimeoutExpired):
+        why = "przekroczono czas konwersji pliku do PDF. Plik może być bardzo duży albo uszkodzony."
+    elif str(e).startswith("Konwersja do PDF"):
+        why = "nie udało się przekonwertować pliku do PDF. Sprawdź, czy plik otwiera się poprawnie w edytorze."
+    elif (name in {"FileDataError", "PDFSyntaxError", "PdfminerException", "PDFPasswordIncorrect", "PSEOF"}
+          or any(w in text for w in ("broken document", "password", "encrypted", "no objects found"))):
+        why = "plik jest uszkodzony albo zabezpieczony hasłem i nie da się go odczytać."
+    elif isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
+        why = f"brak połączenia z serwerem modeli. {retried}Sprawdź, czy Ollama działa, i ponów przetwarzanie."
+    elif isinstance(e, httpx.TimeoutException):
+        why = (f"serwer modeli nie odpowiedział w wyznaczonym czasie. {retried}"
+               "Ponów przetwarzanie albo zwiększ limit czasu w konfiguracji.")
+    elif isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 404:
+        why = "serwer modeli nie ma wymaganego modelu. Sprawdź nazwę modelu w konfiguracji albo pobierz go."
+    elif isinstance(e, httpx.HTTPStatusError):
+        why = f"serwer modeli zwrócił błąd (kod {e.response.status_code})."
+    else:
+        why = f"nieoczekiwany błąd ({name}: {str(e)[:300]})."
+    return f"{stage}: {why}"
 
 
 def fail(doc_id: str, job_id: str, message: str) -> None:

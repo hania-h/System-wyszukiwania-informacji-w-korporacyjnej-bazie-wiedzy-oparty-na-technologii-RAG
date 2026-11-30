@@ -62,7 +62,6 @@ async def patch_user(user_id: str, data: UserPatch, admin: User = Depends(admin_
 @router.delete("/admin/users/{user_id}", tags=["admin"], status_code=204)
 async def delete_user(user_id: str, data: ConfirmIn, admin: User = Depends(admin_user),
                       db: AsyncSession = Depends(get_db)):
-    """Wymaga hasła admina w body: {"password": "..."}."""
     user = await security.find_user(db, user_id)
     confirm(admin, data)
     email = user.email
@@ -74,7 +73,6 @@ async def delete_user(user_id: str, data: ConfirmIn, admin: User = Depends(admin
 @router.get("/admin/audit-log", tags=["admin"])
 async def audit_log(limit: int = 200, collection_id: str | None = None, actor: str | None = None,
                     action: str | None = None, _: User = Depends(admin_user), db: AsyncSession = Depends(get_db)):
-    """Historia akcji, najnowsze pierwsze. Filtry: collection_id, actor (e-mail), action (np. document.upload)."""
     q = (select(AuditLog, Collection.name).outerjoin(Collection, Collection.id == AuditLog.collection_id)
          .order_by(AuditLog.created_at.desc()).limit(max(1, min(limit, 1000))))
     if collection_id:

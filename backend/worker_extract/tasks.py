@@ -4,7 +4,7 @@ from sqlalchemy import delete
 
 from shared.config import settings
 from shared.db import DocumentImage, sync_session
-from shared.pipeline import TASK_EXTRACT, Stale, celery_app, dispatch, fail, load, new_job, update
+from shared.pipeline import TASK_EXTRACT, Stale, celery_app, dispatch, error_message, fail, load, new_job, update
 from worker_extract import extract
 
 log = logging.getLogger(__name__)
@@ -45,7 +45,7 @@ def extract_document(self, doc_id: str, job_id: str):
         return
     except Exception as e:
         log.exception("Ekstrakcja %s nie powiodła się", doc_id)
-        return fail(doc_id, job_id, f"Ekstrakcja: {e}")
+        return fail(doc_id, job_id, error_message("Ekstrakcja", e))
 
     if next_job:
         dispatch(doc_id, next_job, "embedding")

@@ -72,8 +72,6 @@ async def get_document(document_id: str, user: User = Depends(current_user), db:
 @router.delete("/documents/{document_id}", tags=["documents"], status_code=204)
 async def delete_document(document_id: str, data: ConfirmIn, user: User = Depends(current_user),
                           db: AsyncSession = Depends(get_db)):
-    """Wymaga hasła w body: {"password": "..."}. Usuwa dokument z chunkami i obrazami.
-    Działa też w trakcie przetwarzania (= zatrzymanie): worker kończy bieżący krok bez zapisu."""
     doc = await load_document(db, user, document_id, "review")
     confirm(user, data)
     await db.execute(select(Document.id).where(Document.id == doc.id).with_for_update())
@@ -84,7 +82,6 @@ async def delete_document(document_id: str, data: ConfirmIn, user: User = Depend
 
 @router.post("/documents/{document_id}/retry", tags=["documents"])
 async def retry(document_id: str, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
-    """Wznawia nieudane przetwarzanie od właściwego etapu (po ekstrakcji: bez ponownego review)."""
     doc = await load_document(db, user, document_id, "review")
     if doc.status not in ("failed", "queued"):
         raise HTTPException(409, f"Ponowienie możliwe tylko dla statusu failed/queued (jest: {doc.status})")

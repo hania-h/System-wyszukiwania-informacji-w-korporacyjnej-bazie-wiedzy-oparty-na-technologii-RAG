@@ -54,7 +54,6 @@ def _check_review(data: ReviewIn, doc: Document) -> str:
 
 def _apply_review(db: AsyncSession, img: DocumentImage, doc: Document, user: User,
                   data: ReviewIn, description: str) -> bool:
-    """Zapisuje opis lub pominięcie; zwraca True, jeśli coś się zmieniło."""
     new_state = ("skipped", None) if data.skip else ("approved", description)
     changed = (img.status, img.description) != new_state
     img.status, img.description = new_state
@@ -65,7 +64,6 @@ def _apply_review(db: AsyncSession, img: DocumentImage, doc: Document, user: Use
 
 
 async def _start_embedding_if_ready(db: AsyncSession, doc: Document, changed: bool) -> str | None:
-    """Po review: gdy dokument nie ma już obrazów do opisania, zleca embedding (zwraca job_id)."""
     if await pending_images(db, doc.id):
         return None
     # Blokada wiersza: przy równoległych review dokładnie jedno żądanie uruchomi indeksowanie.
@@ -89,8 +87,6 @@ async def review_queue(collection_id: str, user: User = Depends(current_user), d
 @router.post("/collections/{collection_id}/review", tags=["review"])
 async def review_batch(collection_id: str, data: ReviewBatchIn, user: User = Depends(current_user),
                        db: AsyncSession = Depends(get_db)):
-    """Zbiorcze zatwierdzenie: {"items": [{"image_id": "...", "description": "..."} | {"image_id": "...", "skip": true}]}.
-    Wszystko albo nic: przy błędzie w którymkolwiek obrazie nic nie jest zapisywane."""
     await require_collection(db, user, collection_id, "review")
     ids = [i.image_id for i in data.items]
     if len(set(ids)) != len(ids):
@@ -127,8 +123,6 @@ async def image_file(image_id: str, user: User = Depends(current_user), db: Asyn
 @router.post("/images/{image_id}", tags=["review"])
 async def review_image(image_id: str, data: ReviewIn, user: User = Depends(current_user),
                        db: AsyncSession = Depends(get_db)):
-    """Zatwierdza opis albo pomija jeden obraz. Po ostatnim obrazie dokument sam idzie do indeksowania.
-    Zmiana opisu w gotowym dokumencie przelicza tylko ten dokument."""
     img, doc = await _image(db, user, image_id)
     description = _check_review(data, doc)
     changed = _apply_review(db, img, doc, user, data, description)

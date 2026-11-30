@@ -1,16 +1,28 @@
+# Ollama: domyślnie na hoście (OLLAMA_URL=http://host.docker.internal:11434 w .env).
+#         Ollama w kontenerze: docker compose --profile ollama up -d  i  OLLAMA_URL=http://ollama:11434
 x-backend: &backend
   env_file: .env
-  environment:
+  environment:     
     DATABASE_URL: postgresql+asyncpg://rag:${POSTGRES_PASSWORD:-rag}@db/rag
     REDIS_URL: redis://redis:6379/0
   extra_hosts:
-    - "host.docker.internal:host-gateway"
+    - "host.docker.internal:host-gateway"     
   depends_on:
     db: { condition: service_healthy }
     redis: { condition: service_started }
+    models: { condition: service_completed_successfully }  
   restart: unless-stopped
 
 services:
+  nginx:              
+    build: ./nginx
+    ports: ["80:80", "443:443"]
+    environment:
+      SERVER_NAMES: ${SERVER_NAMES:-localhost}     
+    volumes: [./nginx/certs:/etc/nginx/certs]      
+    depends_on: [api, frontend]
+    restart: unless-stopped
+
   db:
     image: pgvector/pgvector:pg16
     environment:
@@ -26,47 +38,64 @@ services:
 
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
     restart: unless-stopped
 
-  ollama:
+  ollama:             
     image: ollama/ollama:latest
     profiles: ["ollama"]
     volumes: [ollama:/root/.ollama]
     restart: "no"
-    # GPU NVIDIA:
+    # GPU NVIDIA: odkomentuj
     # deploy:
     #   resources:
     #     reservations:
     #       devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
 
+  models:              
+    image: curlimages/curl:8.11.1
+    env_file: .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes: [./scripts/pull-models.sh:/pull-models.sh:ro]
+    entrypoint: ["/bin/sh", "-c", "tr -d '\\r' < /pull-models.sh | sh"]
+    depends_on:
+      ollama: { condition: service_started, required: false }   # tylko gdy włączony profil ollama
+    restart: "no"
+
   api:
     <<: *backend
     build: { context: ./backend, target: api }
-    ports: ["8000:8000"]
+    expose: ["8000"]                
+    environment:
+      DATABASE_URL: postgresql+asyncpg://rag:${POSTGRES_PASSWORD:-rag}@db/rag
+      REDIS_URL: redis://redis:6379/0
+      FORWARDED_ALLOW_IPS: "*"
     volumes:
-      - hf-cache:/root/.cache/huggingface
-      - ./eval:/eval
+      - hf-cache:/root/.cache/huggingface                           
 
-  worker-extract:
+  worker-extract:      
     <<: *backend
     build: { context: ./backend, target: worker-extract }
-    command: celery -A worker_extract.tasks.celery_app worker -Q extract --concurrency=1 --loglevel=info
+    command: celery -A worker_extract.tasks.celery_app worker -Q extract --concurrency=2 --loglevel=info
 
-  worker-embed:
+  worker-embed:        
     <<: *backend
     build: { context: ./backend, target: worker-embed }
     command: celery -A worker_embed.tasks.celery_app worker -Q embed --concurrency=1 --loglevel=info
 
-  frontend:
+  frontend:           
     build:
       context: ./frontend
       args:
-        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000}
-    ports: ["3000:3000"]
+        NEXT_PUBLIC_API_URL: ""
+    expose: ["3000"]                 
     depends_on: [api]
     restart: unless-stopped
 
 volumes:
   pgdata:
+  redisdata:
   ollama:
   hf-cache:

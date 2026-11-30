@@ -6,9 +6,9 @@ from sqlalchemy import delete, select
 from shared import ollama
 from shared.config import settings
 from shared.db import Chunk, DocumentImage, sync_session
-from shared.pipeline import TASK_EMBED, Stale, celery_app, fail, load, update
+from shared.pipeline import TASK_EMBED, Stale, celery_app, error_message, fail, load, update
 from worker_embed import chunking
-from worker_embed.questions import questions_for
+from worker_embed.questions import questions_for_chunks
 
 log = logging.getLogger(__name__)
 
@@ -41,11 +41,8 @@ def embed_document(self, doc_id: str, job_id: str):
         questions = [""] * len(chunks)
         q_vectors: list[list[float] | None] = [None] * len(chunks)
         if settings.GENERATE_QUESTIONS:
-            for i, c in enumerate(chunks):
-                update(doc_id, job_id, step=f"Generowanie pytań: {i} z {len(chunks)} chunków gotowe")
-                questions[i] = questions_for(c.content)
-                if questions[i]:
-                    q_vectors[i] = ollama.embed([questions[i]])[0]
+            questions, q_vectors = questions_for_chunks(
+                texts, lambda i: update(doc_id, job_id, step=f"Generowanie pytań: {i} z {len(chunks)} chunków gotowe"))
             update(doc_id, job_id, step=f"Generowanie pytań: {len(chunks)} z {len(chunks)} chunków gotowe, zapis")
 
         with sync_session() as db:
@@ -65,11 +62,13 @@ def embed_document(self, doc_id: str, job_id: str):
         if self.request.retries < settings.TASK_MAX_RETRIES:
             delay = settings.TASK_RETRY_DELAY * 2 ** self.request.retries
             try:
-                update(doc_id, job_id, step=f"Błąd połączenia z Ollamą, ponowienie za {delay}s")
+                update(doc_id, job_id, step=f"Brak połączenia z serwerem modeli, automatyczne ponowienie "
+                                             f"{self.request.retries + 1} z {settings.TASK_MAX_RETRIES} za {delay} s")
             except Stale:
                 return
             raise self.retry(exc=e, countdown=delay)
-        fail(doc_id, job_id, f"Embedding: {e}")
+        log.error("Indeksowanie %s: wyczerpano ponowienia: %s", doc_id, e)
+        fail(doc_id, job_id, error_message("Indeksowanie", e, after_retries=True))
     except Exception as e:
-        log.exception("Embedding %s nie powiódł się", doc_id)
-        fail(doc_id, job_id, f"Embedding: {e}")
+        log.exception("Indeksowanie %s nie powiodło się", doc_id)
+        fail(doc_id, job_id, error_message("Indeksowanie", e))

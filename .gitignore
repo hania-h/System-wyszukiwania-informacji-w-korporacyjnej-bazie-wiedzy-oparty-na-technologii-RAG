@@ -56,3 +56,26 @@ chroma_db/
 *.tmp
 
 test/
+
+build.log
+
+
+nginx/certs/
+*.pem
+*.key
+*.crt
+
+
+.env.*
+!.env.example
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+*.tsbuildinfo
+
+eval/wyniki/progi_dane.json
+
+
+*.zip

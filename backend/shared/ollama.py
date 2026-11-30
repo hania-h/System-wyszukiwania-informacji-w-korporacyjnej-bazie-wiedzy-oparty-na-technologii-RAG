@@ -3,11 +3,12 @@ import base64
 import httpx
 
 from shared.config import settings
+from shared.db import EMBED_MODEL
 
 
 def embed(texts: list[str]) -> list[list[float]]:
     resp = httpx.post(f"{settings.OLLAMA_URL}/api/embed", timeout=settings.EMBED_TIMEOUT, json={
-        "model": settings.EMBED_MODEL, "input": texts, "keep_alive": settings.OLLAMA_KEEP_ALIVE})
+        "model": EMBED_MODEL, "input": texts, "keep_alive": settings.OLLAMA_KEEP_ALIVE})
     resp.raise_for_status()
     return resp.json()["embeddings"]
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { tokens, getMe, canUsePanel, Me, ApiError } from "./api";
+import { notifications } from "@mantine/notifications";
+import { tokens, getMe, logoutRequest, canUsePanel, Me, ApiError } from "./api";
 import { cache } from "./cache";
 import { AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 
@@ -23,6 +24,10 @@ export async function requireAuth(router: AppRouterInstance, need?: "panel" | "a
     if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
       tokens.clear();
       router.replace("/login");
+    } else {
+      // Awaria serwera (np. 503 przy niedostępnym Redisie) albo sieci: bez wylogowania, tylko komunikat.
+      notifications.show({ id: "server-unavailable", color: "red", radius: "md", title: "Serwer niedostępny",
+        message: e instanceof Error && e.message ? e.message : "Spróbuj ponownie za chwilę." });
     }
     return null;
   }
@@ -43,7 +48,8 @@ export function useMe(need?: "panel" | "admin"): Me | null {
     const c = cache.get<Me>("me");
     return c && tokens.get() && allowed(c, need) ? c : null;
   });
-  useEffect(() => { requireAuth(router, need).then(setMe); }, [router, need]);
+  // null bez przekierowania = chwilowa awaria: zostają ostatnie znane dane, strona nie znika
+  useEffect(() => { requireAuth(router, need).then(m => { if (m) setMe(m); }); }, [router, need]);
   return me;
 }
 
@@ -55,7 +61,16 @@ export function initials(name: string | null | undefined, email: string): string
   return email.slice(0, 2).toUpperCase();
 }
 
-export function logout(router: AppRouterInstance) {
+/**
+ * Wylogowanie: najpierw unieważnienie tokenu w API (czarna lista), potem wyczyszczenie przeglądarki.
+ * Gdy API nie odpowie w ciągu 3 s, użytkownik i tak zostaje wylogowany lokalnie.
+ */
+export async function logout(router: AppRouterInstance) {
+  if (tokens.get()) {
+    try {
+      await Promise.race([logoutRequest(), new Promise((_, reject) => setTimeout(reject, 3000))]);
+    } catch { /* wylogowanie lokalne mimo błędu */ }
+  }
   tokens.clear();
   cache.clear();
   try {

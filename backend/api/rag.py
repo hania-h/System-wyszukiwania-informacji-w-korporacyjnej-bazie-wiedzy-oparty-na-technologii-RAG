@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from shared.config import load_prompt, settings
+from shared.db import EMBED_MODEL
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +34,7 @@ _claude = None
 async def _embed_query(query: str) -> list[float]:
     async with httpx.AsyncClient(timeout=60) as client:
         resp = await client.post(f"{settings.OLLAMA_URL}/api/embed", json={
-            "model": settings.EMBED_MODEL, "input": query, "keep_alive": settings.OLLAMA_KEEP_ALIVE})
+            "model": EMBED_MODEL, "input": query, "keep_alive": settings.OLLAMA_KEEP_ALIVE})
         resp.raise_for_status()
         return resp.json()["embeddings"][0]
 
@@ -56,20 +57,17 @@ def _reranker(name: str):
 
 
 def _rerank(query: str, candidates: list[dict]) -> list[dict]:
-    scores = _reranker(settings.RERANK_MODEL).predict([(query, c["content"]) for c in candidates])
+    # Jeden model dla wszystkich kandydatów: szybszy albo dokładniejszy; każdy ma własny próg (inne skale ocen)
+    if settings.RERANK_PRECISE:
+        model, min_score = settings.RERANK_PRECISE_MODEL, settings.RERANK_PRECISE_MIN_SCORE
+    else:
+        model, min_score = settings.RERANK_MODEL, settings.RERANK_FAST_MIN_SCORE
+    scores = _reranker(model).predict([(query, c["content"]) for c in candidates])
     for c, s in zip(candidates, scores):
         c["rerank_score"] = round(float(s), 4)
     candidates.sort(key=lambda c: c["rerank_score"], reverse=True)
     log.info("rerank scores: %s", [(c["source_file"], c["rerank_score"]) for c in candidates[:5]])
-    if not settings.RERANK_PRECISE:
-        return [c for c in candidates if c["rerank_score"] > settings.RERANK_FAST_MIN_SCORE]
-    top = candidates[:settings.RERANK_PRECISE_TOP]
-    scores = _reranker(settings.RERANK_PRECISE_MODEL).predict([(query, c["content"]) for c in top])
-    for c, s in zip(top, scores):
-        c["rerank_score"] = round(float(s), 4)
-    top.sort(key=lambda c: c["rerank_score"], reverse=True)
-    return [c for c in top if c["rerank_score"] > settings.RERANK_PRECISE_MIN_SCORE]
-
+    return [c for c in candidates if c["rerank_score"] > min_score]
 
 async def retrieve(db: AsyncSession, query: str, collection_ids: list[str]) -> list[dict]:
     if not collection_ids:
@@ -79,10 +77,12 @@ async def retrieve(db: AsyncSession, query: str, collection_ids: list[str]) -> l
               "k": settings.RETRIEVAL_TOP_K}
     await db.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
     lists = [[dict(r._mapping) for r in await db.execute(sql, params)] for sql in (SQL_BY_TEXT, SQL_BY_QUESTIONS)]
-    candidates = _rrf(*lists)
-    log.info("vector scores: %s", [round(c["score"], 3) for c in candidates[:5]])
-    if not candidates or max(c["score"] for c in candidates) < settings.RAG_MIN_SCORE:
+    # Bramka trafności: najwyższe podobieństwo wektorowe z obu wyszukiwań, sprawdzane przed łączeniem
+    best = max((r["score"] for results in lists for r in results), default=None)
+    log.info("best vector score: %s", None if best is None else round(best, 3))
+    if best is None or best < settings.RAG_MIN_SCORE:
         return []
+    candidates = _rrf(*lists)
     candidates = candidates[:settings.RERANK_TOP_K]
     if settings.RERANK:
         try:
@@ -96,7 +96,7 @@ def build_prompt(query: str, chunks: list[dict]) -> str:
     parts = []
     for i, ch in enumerate(chunks, 1):
         page = ch["page_num"] if ch.get("page_num") and ch["page_num"] > 0 else "?"
-        parts.append(f"[{i}] {ch['source_file']}, str. {page} ({ch['collection_name']})\n"
+        parts.append(f"[{i}] {ch['source_file']}, str. {page}\n"
                      f"<document>\n{ch['content']}\n</document>")
     return "Kontekst:\n\n" + "\n---\n".join(parts) + f"\n\n---\n\nPytanie: {query}"
 

@@ -50,7 +50,6 @@ class RenameIn(ConfirmIn):
 @router.patch("/collections/{collection_id}", tags=["collections"])
 async def rename_collection(collection_id: str, data: RenameIn, admin: User = Depends(admin_user),
                             db: AsyncSession = Depends(get_db)):
-    """Zmiana nazwy (wymaga hasła). Chunki są powiązane przez id, więc indeks się nie zmienia."""
     col = await require_collection(db, admin, collection_id, "review")
     confirm(admin, data)
     name, old = data.name.strip(), col.name
@@ -68,7 +67,6 @@ async def rename_collection(collection_id: str, data: RenameIn, admin: User = De
 @router.delete("/collections/{collection_id}", tags=["collections"], status_code=204)
 async def delete_collection(collection_id: str, data: ConfirmIn, admin: User = Depends(admin_user),
                             db: AsyncSession = Depends(get_db)):
-    """Wymaga hasła w body: {"password": "..."}. Usuwa też dokumenty, indeks i uprawnienia."""
     col = await require_collection(db, admin, collection_id, "review")
     confirm(admin, data)
     docs = await db.scalar(select(func.count()).select_from(Document).where(Document.collection_id == col.id))
@@ -79,7 +77,6 @@ async def delete_collection(collection_id: str, data: ConfirmIn, admin: User = D
 
 @router.post("/collections/{collection_id}/reindex", tags=["collections"])
 async def reindex(collection_id: str, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_db)):
-    """Przelicza embeddingi gotowych dokumentów z zapisanych bloków (bez ponownego review)."""
     col = await require_collection(db, admin, collection_id, "review")
     docs = (await db.execute(select(Document).where(Document.collection_id == collection_id,
                                                     Document.status == "ready"))).scalars().all()

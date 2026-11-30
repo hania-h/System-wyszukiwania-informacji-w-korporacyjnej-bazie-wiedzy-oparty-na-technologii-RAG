@@ -41,7 +41,6 @@ class Settings(BaseSettings):
     # Ollama / embeddingi ---
     OLLAMA_URL: str = "http://ollama:11434"
     OLLAMA_KEEP_ALIVE: str = "30m"
-    EMBED_MODEL: str = "bge-m3"
     EMBED_BATCH_SIZE: int = 32
     EMBED_TIMEOUT: float = 600
 
@@ -69,7 +68,6 @@ class Settings(BaseSettings):
     RERANK_PRECISE: bool = True
     RERANK_MODEL: str = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
     RERANK_PRECISE_MODEL: str = "BAAI/bge-reranker-v2-m3"
-    RERANK_PRECISE_TOP: int = 5
     RERANK_PRECISE_MIN_SCORE: float = 0.05
     RERANK_FAST_MIN_SCORE: float = -4.0
 
@@ -78,7 +76,7 @@ class Settings(BaseSettings):
     CHUNK_OVERLAP: int = 50
     MIN_CHUNK_WORDS: int = 20
     GENERATE_QUESTIONS: bool = True
-    INDEXING_MODEL: str = "qwen2.5:7b"
+    QUESTIONS_MODEL: str = "qwen2.5:3b"
     QUESTIONS_TIMEOUT: float = 300
     CONVERT_TIMEOUT: int = 180
 
@@ -89,6 +87,8 @@ class Settings(BaseSettings):
     MIN_IMAGE_WIDTH: int = 100
     MIN_IMAGE_HEIGHT: int = 100
     VECTOR_DRAWING_THRESHOLD: int = 15
+    DIAGRAM_MIN_SHAPES: int = 15 
+    DIAGRAM_GAP: float = 12
     PDF_RASTER_DPI: int = 150
 
     # Worker

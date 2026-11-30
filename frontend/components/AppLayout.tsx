@@ -38,6 +38,7 @@ export default function AppLayout({ me, active, headerExtra, side, footer, fullH
   });
   const [animate, setAnimate] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   // Stan menu zapamiętany w przeglądarce; animacja włączana dopiero po wczytaniu, żeby nie „skakało”.
   useEffect(() => {
@@ -68,7 +69,7 @@ export default function AppLayout({ me, active, headerExtra, side, footer, fullH
         <Text size="sm" c="dimmed" mb="lg">Rozmowa zapisana w tej karcie zostanie wyczyszczona.</Text>
         <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={() => setConfirmLogout(false)}>Anuluj</Button>
-          <Button onClick={() => logout(router)}>Wyloguj</Button>
+          <Button loading={loggingOut} onClick={() => { setLoggingOut(true); logout(router); }}>Wyloguj</Button>
         </Group>
       </Modal>
 

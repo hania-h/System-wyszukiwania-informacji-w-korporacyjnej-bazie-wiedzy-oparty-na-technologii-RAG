@@ -14,6 +14,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sess
 from shared.config import settings
 
 EMBEDDING_DIM = 1024  # bge-m3
+EMBED_MODEL = "bge-m3"
 
 
 def _uuid() -> str:

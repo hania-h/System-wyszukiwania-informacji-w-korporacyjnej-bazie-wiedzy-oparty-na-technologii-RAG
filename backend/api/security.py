@@ -1,4 +1,5 @@
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
@@ -42,29 +43,71 @@ def verify_password(plain: str, hashed: str | None) -> bool:
 
 def create_token(user: User) -> str:
     now = datetime.now(timezone.utc)
-    payload = {"sub": user.id, "ver": user.token_version, "iat": now,
+    payload = {"sub": user.id, "ver": user.token_version, "jti": uuid.uuid4().hex, "iat": now,
                "exp": now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)}
     return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm="HS256")
 
 
 _bearer = HTTPBearer(auto_error=False)
 _UNAUTHORIZED = HTTPException(401, "Nieprawidłowy lub wygasły token", headers={"WWW-Authenticate": "Bearer"})
+_UNAVAILABLE = HTTPException(503, "Usługa chwilowo niedostępna. Spróbuj ponownie za chwilę.")
+
+# ---------------------------------------------------------------- Redis: czarna lista tokenów i limit logowań
+# Jeden klient (pula połączeń) na proces. Krótkie limity czasu: przy niedziałającym Redisie
+# żądanie szybko kończy się kodem 503, zamiast czekać (zasada: bez Redisa odmawiamy).
+_redis = None
 
 
-async def current_user(creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
-                       db: AsyncSession = Depends(get_db)) -> User:
+def _redis_client():
+    global _redis
+    if _redis is None:
+        import redis.asyncio as aioredis
+        _redis = aioredis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2)
+    return _redis
+
+
+def _revoked_key(jti: str) -> str:
+    return f"revoked_token:{jti}"
+
+
+async def token_claims(creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> dict:
+    """Odczytuje i weryfikuje token: podpis, ważność i czy nie został unieważniony przy wylogowaniu."""
     if creds is None:
         raise _UNAUTHORIZED
     try:
-        payload = jwt.decode(creds.credentials, settings.JWT_SECRET_KEY, algorithms=["HS256"])
-        user = await db.get(User, payload["sub"])
-    except (jwt.PyJWTError, KeyError):
+        payload = jwt.decode(creds.credentials, settings.JWT_SECRET_KEY, algorithms=["HS256"],
+                             options={"require": ["sub", "jti", "exp"]})
+    except jwt.PyJWTError:
+        raise _UNAUTHORIZED      # także tokeny wydane przed dodaniem czarnej listy (bez jti)
+    try:
+        revoked = await _redis_client().exists(_revoked_key(payload["jti"]))
+    except Exception as e:
+        log.error("Czarna lista tokenów niedostępna (Redis): %s", e)
+        raise _UNAVAILABLE
+    if revoked:
         raise _UNAUTHORIZED
+    return payload
+
+
+async def current_user(payload: dict = Depends(token_claims), db: AsyncSession = Depends(get_db)) -> User:
+    user = await db.get(User, payload["sub"])
     if user is None or user.token_version != payload.get("ver"):
         raise _UNAUTHORIZED
     if not user.is_active:
         raise HTTPException(403, "Konto jest nieaktywne")
     return user
+
+
+async def revoke_token(payload: dict) -> None:
+    """Wpisuje token na czarną listę do końca jego ważności (potem wpis znika sam)."""
+    ttl = int(payload["exp"] - datetime.now(timezone.utc).timestamp())
+    if ttl <= 0:
+        return
+    try:
+        await _redis_client().set(_revoked_key(payload["jti"]), 1, ex=ttl)
+    except Exception as e:
+        log.error("Nie można unieważnić tokenu (Redis): %s", e)
+        raise _UNAVAILABLE
 
 
 async def admin_user(user: User = Depends(current_user)) -> User:
@@ -74,22 +117,20 @@ async def admin_user(user: User = Depends(current_user)) -> User:
 
 
 async def check_login_rate(ip: str, success: bool = False) -> None:
+    """Licznik nieudanych logowań dla adresu klienta. Bez Redisa logowanie jest odrzucane (503),
+    żeby awaria nie wyłączała ochrony przed zgadywaniem haseł."""
+    key = f"login_attempts:{ip}"
     try:
-        import redis.asyncio as aioredis
-        r = aioredis.from_url(settings.REDIS_URL)
-        key = f"login_attempts:{ip}"
-        try:
-            if success:
-                await r.delete(key)
-                return
-            attempts = await r.incr(key)
-            if attempts == 1:
-                await r.expire(key, settings.LOGIN_WINDOW_SECONDS)
-        finally:
-            await r.aclose()
+        r = _redis_client()
+        if success:
+            await r.delete(key)
+            return
+        attempts = await r.incr(key)
+        if attempts == 1:
+            await r.expire(key, settings.LOGIN_WINDOW_SECONDS)
     except Exception as e:
-        log.warning("Limit logowań niedostępny: %s", e)
-        return
+        log.error("Limit logowań niedostępny (Redis): %s", e)
+        raise _UNAVAILABLE
     if attempts > settings.LOGIN_MAX_ATTEMPTS:
         raise HTTPException(429, "Za dużo prób logowania. Spróbuj ponownie później.")
 
@@ -169,6 +210,8 @@ async def update_user(db: AsyncSession, user: User, actor: User | None = None, *
     if is_admin is not None:
         user.is_admin = is_admin
     if is_active is not None:
+        if is_active is False and user.is_active:
+            user.token_version += 1      # blokada unieważnia tokeny: po odblokowaniu trzeba się zalogować ponownie
         user.is_active = is_active
 
 

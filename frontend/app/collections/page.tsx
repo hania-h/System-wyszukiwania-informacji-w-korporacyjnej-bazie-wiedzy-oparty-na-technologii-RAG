@@ -590,7 +590,7 @@ function ReviewPanel({ colId, items, onDone }: { colId: string; items: ReviewIma
                 ) : (
                   <Center h={140} bg="gray.1" style={{ borderRadius: 12 }}><Loader size="sm" color="gray" /></Center>
                 )}
-                <Text size="xs" c="dimmed" mt={6}>
+                <Text size="xs" c="dimmed" mt={6} style={{ overflowWrap: "anywhere" }}>
                   {it.filename} · str. {it.page_num ?? "?"} · {it.origin === "vector_rasterized" ? "diagram" : "obraz"}
                 </Text>
               </Box>

@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api import security
-from api.security import current_user
+from api.security import current_user, token_claims
 from shared.config import settings
 from shared.db import Collection, User, get_db
 
@@ -46,6 +46,12 @@ async def change_password(data: PasswordIn, user: User = Depends(current_user), 
     await security.set_password(db, user, data.new_password)
     await db.commit()
     return {"access_token": security.create_token(user), "token_type": "bearer"}   # stare tokeny przestają działać
+
+
+@router.post("/auth/logout", tags=["auth"], status_code=204)
+async def logout(payload: dict = Depends(token_claims), user: User = Depends(current_user)):
+    """Unieważnia bieżący token; inne sesje użytkownika działają dalej."""
+    await security.revoke_token(payload)
 
 
 @router.get("/me", tags=["auth"])

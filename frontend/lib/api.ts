@@ -93,6 +93,8 @@ async function request<T>(path: string, init: RequestInit & { json?: unknown } =
 export const login = (email: string, password: string) =>
   request<{ access_token: string }>("/auth/login", { method: "POST", json: { email, password } });
 export const getMe = () => request<Me>("/me");
+/** Unieważnia bieżący token po stronie serwera (czarna lista do końca jego ważności). */
+export const logoutRequest = () => request<void>("/auth/logout", { method: "POST" });
 export const changePassword = (current_password: string, new_password: string) =>
   request<{ access_token: string }>("/auth/change-password", { method: "POST", json: { current_password, new_password } });
 export const canUsePanel = (me: Me) => me.is_admin || me.collections.some(c => c.level === "review");
