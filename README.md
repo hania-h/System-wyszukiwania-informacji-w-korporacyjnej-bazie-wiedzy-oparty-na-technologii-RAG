@@ -18,11 +18,6 @@ a nie zmierzono.
 | Wolne miejsce na dysku | 25 GB | 40 GB |
 | Karta graficzna | niewymagana | obsługiwana przez Ollamę, np. NVIDIA z min. 8 GB pamięci |
 
-Najwięcej pamięci i miejsca zajmują modele: bge-m3 (wektory), model odpowiedzi `LLM_MODEL` przy
-`LLM_PROVIDER=ollama` (domyślnie qwen2.5:3b), qwen2.5:3b do pytań przykładowych (jeśli włączone)
-i reranker (jeśli włączony). Przy modelu
-chmurowym wymagania pamięci są mniejsze, a karta graficzna skraca czas odpowiedzi modelu lokalnego.
-
 ### Oprogramowanie
 
 - **Docker** z Docker Compose v2 (polecenie `docker compose`),
@@ -118,7 +113,7 @@ docker compose up -d --build
 Pierwsze uruchomienie trwa dłużej (od kilku do kilkudziesięciu minut, zależnie od łącza), ponieważ:
 
 - budowane są obrazy usług,
-- usługa `models` pobiera do Ollamy modele potrzebne przy bieżącej konfiguracji, a pozostałe usługi
+- usługa `models` pobiera do Ollamy modele potrzebne przy bieżącej konfiguracji, a API i workery
   startują dopiero po jej zakończeniu,
 - serwer nginx tworzy certyfikat samopodpisany,
 - usługa API zakłada tabele w bazie danych.
@@ -145,14 +140,6 @@ i zalogować się kontem administratora.
 Pierwsze kroki: utworzenie kolekcji, wgranie do niej dokumentów (PDF, DOCX, XLSX), rozpatrzenie obrazów
 w recenzji i, po uzyskaniu przez dokumenty statusu *zaindeksowany*, zadanie pytania w widoku rozmowy.
 
-### Dokumenty przykładowe
-
-Folder `pliki_testowe/` zawiera dwa fikcyjne regulaminy pracy (Firma A i Firma B) oraz plik
-`pytania.csv` z przykładowymi pytaniami, oczekiwanymi odpowiedziami i miejscem odpowiedzi w dokumencie.
-Po wgraniu obu regulaminów do jednej kolekcji można zadać pytania z tego pliku i porównać odpowiedzi
-systemu z oczekiwanymi. Regulamin firmy B zawiera schemat organizacyjny narysowany kształtami programu
-Word, który system wykrywa i przekazuje do recenzji obrazów.
-
 ### Zatrzymanie i ponowne uruchomienie
 
 ```bash
@@ -165,6 +152,13 @@ Dane (baza z dokumentami, kolejka, modele rerankera i, w wariancie kontenerowym,
 przechowywane są w wolumenach Dockera, więc nie giną przy zatrzymaniu ani aktualizacji kontenerów.
 `docker compose down -v` usuwa je bezpowrotnie.
 
+### Dokumenty przykładowe
+
+Archiwum `pliki_testowe.zip` zawiera pliki wykorzystane w testach opisanych w pracy, w tym dwa fikcyjne
+regulaminy pracy (Firma A i Firma B) o podobnej strukturze, ale różnych wartościach, np. terminach
+i wymiarach czasu pracy. Po wgraniu obu regulaminów do jednej kolekcji można zadawać pytania o ich treść
+i sprawdzić, czy system wskazuje właściwy dokument. 
+
 ### Najczęstsze problemy
 
 | Objaw | Przyczyna i rozwiązanie |
@@ -176,3 +170,38 @@ przechowywane są w wolumenach Dockera, więc nie giną przy zatrzymaniu ani akt
 | administrator zapomniał hasła | `docker compose exec api python -m api.cli set-password admin@firma.pl` |
 | konto administratora zablokowane | `docker compose exec api python -m api.cli set-user admin@firma.pl --enable` |
 | dokument ze statusem błędu | przyczyna jest wyświetlana przy dokumencie; po jej usunięciu użyć przycisku *Ponów* |
+
+## Testy
+
+Folder `eval/` zawiera skrypty testów opisanych w rozdziale 5 pracy. Polecenia wykonuje się w głównym
+folderze projektu, po rozpakowaniu archiwum `pliki_testowe.zip`.
+
+| Skrypt | Co sprawdza |
+|---|---|
+| `test_jakosci.py` | trafność wyszukiwania i poprawność odpowiedzi (ocena modelem Claude) |
+| `test_skalowania.py` | czas ekstrakcji przy różnej liczbie instancji workera ekstrakcji |
+| `test_awarii.py` | powrót zadania do kolejki po awarii workera |
+| `test_bezpieczenstwa.py` | kontrolę dostępu w API |
+| `porownanie_rag.py` | odpowiedź modelu Gemini bez RAG i z RAG |
+
+Test jakości i porównanie z RAG wymagają kolekcji `Regulaminy` z oboma regulaminami w statusie
+*zaindeksowany*, a także kluczy `ANTHROPIC_API_KEY` i `GEMINI_API_KEY` w `.env`. Pozostałe skrypty
+same tworzą i usuwają dane testowe. Do testów skalowalności i awarii należy wybrać jeden dłuższy plik
+z archiwum (np. raport KE) i zapisać w folderze `pliki_testowe/` jego cztery kopie pod nazwami
+`raport_1.pdf`, `raport_2.pdf`, `raport_3.pdf` i `raport_4.pdf`.
+
+```bash
+python eval/test_jakosci.py --email admin@firma.pl --questions pliki_testowe/pytania_testowe.csv --collection Regulaminy
+python eval/test_skalowania.py --email admin@firma.pl --files "pliki_testowe/raport_*.pdf" --workers 1,2,4
+python eval/test_awarii.py --email admin@firma.pl --file pliki_testowe/raport_1.pdf --mode process
+python eval/test_bezpieczenstwa.py --email admin@firma.pl
+```
+
+Porównanie bez RAG i z RAG uruchamiane jest w kontenerze API:
+
+```bash
+# Windows (PowerShell)
+Get-Content eval/porownanie_rag.py | docker compose exec -T api python - "Ile minut trwa płatna przerwa w ciągu dnia pracy w Firmie A?" Regulaminy
+# macOS / Linux
+docker compose exec -T api python - "Ile minut trwa płatna przerwa w ciągu dnia pracy w Firmie A?" Regulaminy < eval/porownanie_rag.py
+```

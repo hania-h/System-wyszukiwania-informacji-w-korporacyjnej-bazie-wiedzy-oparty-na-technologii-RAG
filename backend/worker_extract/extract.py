@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 
 VISION_PROMPT = load_prompt("VISION_PROMPT.md", "Opisz szczegółowo co przedstawia ten obraz. Odpowiadaj po polsku.")
 RASTER_MAX_TEXT_CHARS = int(os.getenv("RASTER_MAX_TEXT_CHARS", "200"))
+TABLE_EDGE_BOTTOM, TABLE_EDGE_TOP = 0.70, 0.25   
 
 
 @dataclass
@@ -50,6 +51,35 @@ def _table_to_md(rows: list) -> str:
         if i == 0:
             lines.append("|" + "|".join(["---"] * len(row)) + "|")
     return "\n".join(lines)
+
+
+def _clean_rows(rows: list) -> list[list[str]]:
+    out = [[str(c or "").replace("\n", " ").strip() for c in row] for row in rows or []]
+    return [r for r in out if any(r)]
+
+
+def _join_rows(a: list[str], b: list[str]) -> list[str]:
+    return [f"{x} {y}".strip() for x, y in zip(a, b)]
+
+
+def _merge_page_tables(tables: list[dict]) -> list[dict]:
+    absorbed, prev = [], None
+    for t in tables:
+        if (prev is not None and t["page"] == prev["last_page"] + 1 and t["rows"] and prev["rows"]
+                and len(t["rows"][0]) == len(prev["rows"][0])
+                and prev["bottom"] > TABLE_EDGE_BOTTOM * prev["height"] and t["top"] < TABLE_EDGE_TOP * t["height"]):
+            rows = t["rows"]
+            if rows[0] == prev["rows"][0]:                         # nagłówek powtórzony na nowej stronie
+                rows = rows[1:]
+            if rows and sum(not c for c in rows[0]) * 2 >= len(rows[0]):
+                prev["rows"][-1] = _join_rows(prev["rows"][-1], rows[0])
+                rows = rows[1:]
+            prev["rows"].extend(rows)
+            prev["last_page"], prev["bottom"], prev["height"] = t["page"], t["bottom"], t["height"]
+            absorbed.append(t)
+        else:
+            prev = t
+    return absorbed
 
 
 def _convert_to_pdf(path: Path, work_dir: Path) -> Path:
@@ -107,7 +137,7 @@ def _diagram_regions(fitz_page, table_bboxes, image_rects) -> list[tuple[float, 
                  g[4] + other[4], g[5] + other[5]]
         groups.append(g)
     merged = True
-    while merged:                    # skupiska, które po rozrośnięciu zaczęły się stykać
+    while merged:                    
         merged = False
         for i, a in enumerate(groups):
             for b in groups[i + 1:]:
@@ -151,7 +181,8 @@ def extract(filename: str, data: bytes, progress=lambda s: None) -> tuple[list[d
 
         fitz_doc = fitz.open(src)
         seen_xrefs: set[int] = set()
-        doc_title = ""
+        tables: list[dict] = []
+        doc_title = " ".join(Path(filename).stem.replace("_", " ").replace("-", " ").split())[:150]
         try:
             with pdfplumber.open(src) as pdf:
                 total = len(pdf.pages)
@@ -162,8 +193,6 @@ def extract(filename: str, data: bytes, progress=lambda s: None) -> tuple[list[d
                     page = raw_page.filter(_is_horizontal_char)
 
                     full_text = (page.extract_text() or "").strip()
-                    if not doc_title and full_text:
-                        doc_title = full_text.splitlines()[0].strip()[:150]
 
                     table_bboxes = []
                     try:
@@ -172,20 +201,21 @@ def extract(filename: str, data: bytes, progress=lambda s: None) -> tuple[list[d
                         found = []
                     for t in found:
                         try:
-                            md = _table_to_md(t.extract())
+                            rows = _clean_rows(t.extract())
                         except Exception:
-                            md = None
-                        if md:
-
-                            content = f"{doc_title}\n\n{md}" if doc_title else md
-                            blocks.append({"type": "table", "content": content, "page": page_num})
-                            table_bboxes.append(t.bbox)
+                            rows = []
+                        table_bboxes.append(t.bbox)         
+                        if rows:
+                            block = {"type": "table", "content": "", "page": page_num}
+                            blocks.append(block)
+                            tables.append({"block": block, "rows": rows, "page": page_num, "last_page": page_num,
+                                           "top": t.bbox[1], "bottom": t.bbox[3], "height": float(page.height)})
 
                     text_page = page.filter(_outside_bboxes(table_bboxes)) if table_bboxes else page
                     if page_text := (text_page.extract_text() or "").strip():
                         blocks.append({"type": "text", "content": page_text, "page": page_num})
 
-                    page_images = fitz_page.get_images(full=True)
+                    page_images = [info for info in fitz_page.get_images(full=True) if fitz_page.get_image_rects(info[0])]
                     for info in page_images:
                         xref = info[0]
                         if xref in seen_xrefs:
@@ -214,6 +244,13 @@ def extract(filename: str, data: bytes, progress=lambda s: None) -> tuple[list[d
                             add_image(pix.tobytes("png"), page_num, "vector_rasterized", pix.width, pix.height)
         finally:
             fitz_doc.close()
+
+    absorbed = {id(t["block"]) for t in _merge_page_tables(tables)}
+    blocks = [b for b in blocks if id(b) not in absorbed]
+    for t in tables:
+        if id(t["block"]) not in absorbed:
+            md = _table_to_md(t["rows"])
+            t["block"]["content"] = f"{doc_title}\n\n{md}" if doc_title else md
     return blocks, images
 
 
